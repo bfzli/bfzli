@@ -2,19 +2,6 @@
     "generatedAt": "2026-11-23T00:31:20.229Z",
     "ideas": [
         {
-            "cell": "s3-cors-object-access::aws-s3::browser-get-object-denied",
-            "title": "AWS S3 Blocks Browser Downloads with CORS When the Bucket Policy Allows Access but the CORS Rule Does Not",
-            "description": "The object exists and permissions are valid, but the browser blocks the response because the bucket CORS rule is incomplete.",
-            "tags": [
-                "aws-s3",
-                "cors",
-                "browser",
-                "storage"
-            ],
-            "angle": "Open with the browser CORS error and the exact request URL to the object. Explain the difference between IAM permission and bucket CORS configuration, including why S3 can return the file while the browser still blocks JavaScript from reading it. Show the CORS XML or JSON rule that must include the origin, method, and headers you actually use.",
-            "slug": "aws-s3-blocks-browser-downloads-with-cors-when-the-bucket-policy-allows-access-but-the-cors-rule-does-not"
-        },
-        {
             "cell": "nextjs-middleware-loop::nextjs::rewrite-self-trigger",
             "title": "Next.js Middleware Rewrites Into Its Own Matcher and Creates an Infinite Redirect Loop",
             "description": "Requests keep redirecting because middleware rewrites or redirects also match the same middleware path.",
@@ -43,18 +30,18 @@
     ],
     "drafted": [
         {
-            "cell": "docker-port-exposed-but-unreachable::docker::published-port-host-binding",
-            "title": "Docker Shows a Published Port but the Service Is Still Unreachable on the Host",
-            "description": "`docker run -p` exposes a port, yet the service still refuses connections because the app is bound to the wrong interface or port.",
+            "cell": "s3-cors-object-access::aws-s3::browser-get-object-denied",
+            "title": "AWS S3 Blocks Browser Downloads with CORS When the Bucket Policy Allows Access but the CORS Rule Does Not",
+            "description": "The object exists and permissions are valid, but the browser blocks the response because the bucket CORS rule is incomplete.",
             "tags": [
-                "docker",
-                "networking",
-                "ports",
-                "containers"
+                "aws-s3",
+                "cors",
+                "browser",
+                "storage"
             ],
-            "angle": "Start with the refused-connection symptom and the exact host and container ports. Explain container networking, the difference between `127.0.0.1` and `0.0.0.0` inside the container, and why publishing a port does not help if the process only listens on loopback or another port. Show the bind setting, the `-p` mapping, and how to verify listening sockets inside the container.",
-            "slug": "docker-shows-a-published-port-but-the-service-is-still-unreachable-on-the-host",
-            "draftedAt": "2026-11-28T03:39:49.905Z"
+            "angle": "Open with the browser CORS error and the exact request URL to the object. Explain the difference between IAM permission and bucket CORS configuration, including why S3 can return the file while the browser still blocks JavaScript from reading it. Show the CORS XML or JSON rule that must include the origin, method, and headers you actually use.",
+            "slug": "aws-s3-blocks-browser-downloads-with-cors-when-the-bucket-policy-allows-access-but-the-cors-rule-does-not",
+            "draftedAt": "2026-11-29T02:45:06.316Z"
         }
     ]
 }
