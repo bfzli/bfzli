@@ -3,6 +3,7 @@ import type { ProductGroup, Venture, VibeCoding } from '@/types'
 import {
     betterfiletransfer,
     nextmail,
+    opensend,
     envless,
     ip2geo,
     wallpapppers,
@@ -25,6 +26,13 @@ export const products: Venture[] = [
             'AI-native email for businesses, developers, and AI agents.',
         icon: nextmail,
         url: 'https://nextmail.sh'
+    },
+    {
+        name: 'OpenSend',
+        description:
+            'Open-source email, for developers, marketers and their agents.',
+        icon: opensend,
+        url: 'https://opensend.sh'
     },
     {
         name: 'Website',

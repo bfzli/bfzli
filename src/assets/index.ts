@@ -14,6 +14,7 @@ import launchdock from '@/assets/projects/launchdock.webp'
 import loveEnvelope from '@/assets/projects/love-envelope.webp'
 import muslimTab from '@/assets/projects/muslim-tab.webp'
 import nextmail from '@/assets/projects/nextmail.webp'
+import opensend from '@/assets/projects/opensend.webp'
 import outbid from '@/assets/projects/outbid.webp'
 import pikegjaku from '@/assets/projects/pikegjaku.webp'
 import revgraphs from '@/assets/projects/revgraphs.webp'
@@ -41,6 +42,7 @@ export {
     loveEnvelope,
     muslimTab,
     nextmail,
+    opensend,
     outbid,
     pikegjaku,
     revgraphs,
