@@ -1,6 +1,7 @@
 {
     "generatedAt": "2026-12-07T01:32:06.094Z",
-    "ideas": [
+    "ideas": [],
+    "drafted": [
         {
             "cell": "bun-bin-not-on-path::bun::published-cli-entrypoint",
             "title": "Bun Publishes a CLI but the Binary Never Appears in PATH",
@@ -13,23 +14,8 @@
                 "bin"
             ],
             "angle": "Explain how Bun maps `package.json` `bin` entries into the installed executable shim and why a mismatch leaves no command on PATH. Cover the exact fields to set, how to verify the packed tarball, and how to test the installed binary with `bunx` or a fresh install. The takeaway should be how to publish a CLI that actually exposes its command name.",
-            "slug": "bun-publishes-a-cli-but-the-binary-never-appears-in-path"
-        }
-    ],
-    "drafted": [
-        {
-            "cell": "vite-dev-proxy-cookie-domain::vite::api-proxy-cookies-not-set",
-            "title": "Vite Proxies an API Request but the Browser Drops Session Cookies on the Response",
-            "description": "The proxied request succeeds, yet the browser ignores `Set-Cookie` because the proxy and cookie attributes do not line up.",
-            "tags": [
-                "vite",
-                "proxy",
-                "cookies",
-                "browser"
-            ],
-            "angle": "Start with the browser symptom: login succeeds, but the cookie never appears or is never sent back. Explain how Vite’s dev proxy forwards requests, why `Set-Cookie` depends on domain, path, `SameSite`, and secure attributes, and how a localhost proxy can still prevent persistence. Show the proxy config and the cookie settings that make the browser accept the session.",
-            "slug": "vite-proxies-an-api-request-but-the-browser-drops-session-cookies-on-the-response",
-            "draftedAt": "2026-12-01T10:19:00.437Z"
+            "slug": "bun-publishes-a-cli-but-the-binary-never-appears-in-path",
+            "draftedAt": "2026-12-07T02:57:45.873Z"
         }
     ]
 }
