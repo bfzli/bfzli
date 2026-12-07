@@ -1,0 +1,456 @@
+---
+title: "Bun Publishes a CLI but the Binary Never Appears in PATH"
+description: "Fix a Bun CLI package that installs without a runnable command because the binary entry is missing or misnamed."
+tags: ["bun", "cli", "npm", "packaging", "bin"]
+date: Dec 7, 2026
+cell: "bun-bin-not-on-path::bun::published-cli-entrypoint"
+---
+
+`bun install` completes, but `bun run my-cli` fails with `error: Script not found "my-cli"`, and `bunx my-cli` fails with `error: could not determine executable to run for package "my-cli"`.
+
+## Why the command does not appear on `PATH`
+
+Bun publishes a CLI from the `bin` field in `package.json`. During installation, Bun reads that field from the package metadata and creates an executable shim in the package’s linked `bin` directory. That shim is what makes a command name available on `PATH`.
+
+If the published package does not expose a valid `bin` entry, the install still succeeds, but no executable is linked. There is nothing for `bunx` or `bun run` to resolve as a command, so the package behaves like a normal library package.
+
+A common failure mode is a mismatch between:
+
+- the package name
+- the `bin` map key
+- the actual file path
+- the file’s executable entry point
+
+Bun only installs what the package metadata says to install. If the `bin` field points to a file that is missing in the tarball, misspelled, or not included by the package files list, the command name never shows up.
+
+## How Bun maps `bin` into an installed executable
+
+The `bin` field can be either a string or an object.
+
+A single-command package can use a string:
+
+```json
+{
+  "name": "my-cli",
+  "version": "1.0.0",
+  "bin": "./dist/cli.js"
+}
+```
+
+A multi-command package uses an object:
+
+```json
+{
+  "name": "@scope/toolkit",
+  "version": "1.0.0",
+  "bin": {
+    "toolkit": "./dist/cli.js",
+    "toolkit-dev": "./dist/dev.js"
+  }
+}
+```
+
+Bun installs the executable name from the left side of the mapping. In the object form, the key becomes the command on `PATH`. The right side is the file that Bun links to the shim.
+
+That distinction matters.
+
+If you publish this:
+
+```json
+{
+  "name": "my-cli",
+  "bin": {
+    "my-tool": "./dist/cli.js"
+  }
+}
+```
+
+then the command is `my-tool`, not `my-cli`. Installing the package does not create a `my-cli` command unless the `bin` key is literally `my-cli`.
+
+For scoped packages, the package name and command name are still independent. `@scope/my-cli` does not automatically create `my-cli`. You must set the command explicitly in `bin`.
+
+## The exact fields to set
+
+A minimal Bun CLI package usually needs these fields:
+
+```json
+{
+  "name": "my-cli",
+  "version": "1.0.0",
+  "type": "module",
+  "bin": {
+    "my-cli": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ]
+}
+```
+
+A few details matter here:
+
+- `bin` must contain the command name you expect users to type.
+- The path in `bin` must exist in the published tarball.
+- The entry file must be runnable by the target runtime.
+- `files` should include the built output so the tarball contains the entry file.
+
+If you ship TypeScript source only, `bin` cannot point to `src/cli.ts` unless consumers are expected to run TypeScript directly, which is not the normal package publishing model. The safer pattern is to build to `dist/cli.js` and publish the `dist` directory.
+
+For CommonJS packages, the entry can be:
+
+```json
+{
+  "name": "my-cli",
+  "version": "1.0.0",
+  "bin": {
+    "my-cli": "./dist/cli.cjs"
+  }
+}
+```
+
+For ESM packages, use a `.js` file with `"type": "module"` or a `.mjs` file.
+
+## Why a mismatch leaves no command on `PATH`
+
+Bun’s installation process depends on package metadata that exists in the package tarball. If the `bin` field names `./dist/cli.js`, Bun looks for that file in the unpacked package contents. If the file is missing, the shim cannot be created.
+
+The most common causes are:
+
+- `bin` points to a file that is not built before publish
+- `files` excludes the build output directory
+- `.npmignore` excludes the entry file
+- the command key is different from the name users expect
+- the entry file exists but has the wrong extension or path
+
+Example of a broken package manifest:
+
+```json
+{
+  "name": "my-cli",
+  "version": "1.0.0",
+  "bin": {
+    "my-cli": "./cli.js"
+  },
+  "files": [
+    "src"
+  ]
+}
+```
+
+If the package is built into `dist/cli.js` but `files` only includes `src`, then `npm pack` or `bun publish` will omit the built file. Installation will succeed, but the executable shim has nothing valid to point to.
+
+## How to verify the packed tarball
+
+Do not rely on the repository tree. Verify the tarball that will actually be published.
+
+Run:
+
+```bash
+bun pack
+```
+
+This produces a `.tgz` file containing the publishable package contents.
+
+Inspect it:
+
+```bash
+tar -tzf my-cli-1.0.0.tgz
+```
+
+You should see the built entry file, for example:
+
+```text
+package/package.json
+package/dist/cli.js
+package/dist/index.js
+package/README.md
+package/LICENSE
+```
+
+If `package/dist/cli.js` is missing, the published package cannot expose the command.
+
+You can also inspect the extracted manifest inside the tarball:
+
+```bash
+tar -xzf my-cli-1.0.0.tgz package/package.json
+cat package/package.json
+```
+
+Confirm that the published `bin` field matches the built file path.
+
+A good tarball should satisfy all of these conditions:
+
+- `package.json` contains the intended `bin` key
+- the `bin` path exists in the tarball
+- the file name is exactly correct, including case
+- any build artifacts referenced by the CLI are included too
+
+## How to build the CLI entry correctly
+
+A CLI entry point should include a shebang if it is meant to be executed directly by Node-compatible tooling. Bun supports JavaScript entry points with a shebang line.
+
+A typical `dist/cli.js` looks like this:
+
+```ts
+#!/usr/bin/env bun
+
+console.log("my-cli ready");
+```
+
+If you bundle or transpile from TypeScript, keep the shebang in the emitted file. Many build tools strip it unless configured to preserve it.
+
+A TypeScript source entry can look like this:
+
+```ts
+#!/usr/bin/env bun
+
+const args = process.argv.slice(2);
+
+if (args.includes("--version")) {
+  console.log("1.0.0");
+  process.exit(0);
+}
+
+console.log(`args: ${args.join(" ")}`);
+```
+
+If you compile to JavaScript, ensure the build output preserves the executable top line and lands at the exact path referenced by `bin`.
+
+A typical build script in `package.json`:
+
+```json
+{
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
+}
+```
+
+And a `tsconfig.json` that emits to `dist`:
+
+```json
+{
+  "compilerOptions": {
+    "outDir": "dist",
+    "module": "ESNext",
+    "target": "ES2022",
+    "moduleResolution": "Bundler",
+    "declaration": true,
+    "sourceMap": true
+  },
+  "include": ["src"]
+}
+```
+
+If the build output is `dist/cli.js`, then the `bin` field must target `./dist/cli.js`, not `./src/cli.ts`.
+
+## How to test the installed binary with `bunx`
+
+`bunx` resolves package executables the same way users will resolve them after installation. It is a direct way to check whether the package exposes a runnable command.
+
+From the project directory, test the local package with:
+
+```bash
+bunx .
+```
+
+This works when the current directory is a package that declares a valid `bin` field and contains the published entry file.
+
+If the package is already published, test the registry version explicitly:
+
+```bash
+bunx my-cli@1.0.0 --help
+```
+
+If the command is correctly exposed, `bunx` runs the linked executable. If not, you will see an error such as:
+
+```text
+error: could not determine executable to run for package "my-cli"
+```
+
+That error means Bun found the package, but it did not find an executable mapping it could resolve. The package may be installed as a dependency, but it does not export a command name.
+
+You can also test the exact command name from the package metadata:
+
+```bash
+bunx my-tool --help
+```
+
+Use the command name from the `bin` key, not the package name, if they differ.
+
+## How to test a fresh install
+
+A fresh install verifies the full publish-and-install path, not just the local repository layout.
+
+Create a temporary directory:
+
+```bash
+mkdir /tmp/bun-cli-check
+cd /tmp/bun-cli-check
+bun init -y
+```
+
+Install the package from the registry or from a local tarball:
+
+```bash
+bun add my-cli@1.0.0
+```
+
+Or, to test the tarball directly:
+
+```bash
+bun add ../my-cli-1.0.0.tgz
+```
+
+Then run the command:
+
+```bash
+my-cli --help
+```
+
+If the command is missing, the shell will report something like:
+
+```text
+bash: my-cli: command not found
+```
+
+That means the package installed, but no executable shim was placed on `PATH`.
+
+Check where Bun linked executables are installed in the project:
+
+```bash
+ls -la node_modules/.bin
+```
+
+You should see the command name there, for example:
+
+```text
+lrwxrwxrwx 1 user user  ... my-cli -> ../my-cli/dist/cli.js
+```
+
+If `node_modules/.bin` does not contain your command, the `bin` mapping is missing or invalid.
+
+## Common misconfigurations
+
+A `bin` key that does not match the expected command name:
+
+```json
+{
+  "bin": {
+    "cli": "./dist/cli.js"
+  }
+}
+```
+
+This installs `cli`, not `my-cli`.
+
+A missing built file:
+
+```json
+{
+  "bin": {
+    "my-cli": "./dist/cli.js"
+  },
+  "files": ["src"]
+}
+```
+
+The build output is excluded from the package.
+
+A path typo:
+
+```json
+{
+  "bin": {
+    "my-cli": "./dist/cli-js"
+  }
+}
+```
+
+The tarball may contain the source, but not the exact file referenced by `bin`.
+
+A package without `bin` at all:
+
+```json
+{
+  "name": "my-cli",
+  "version": "1.0.0"
+}
+```
+
+This installs as a library, not a command.
+
+A command file without executable content:
+
+```js
+console.log("hello");
+```
+
+The file exists, but if it is not reachable via `bin`, it will not be linked into `PATH`.
+
+## A reliable package layout
+
+A straightforward layout avoids most of these failures:
+
+```text
+my-cli/
+  src/
+    cli.ts
+    index.ts
+  dist/
+    cli.js
+    index.js
+  package.json
+  tsconfig.json
+  README.md
+  LICENSE
+```
+
+With `package.json` like this:
+
+```json
+{
+  "name": "my-cli",
+  "version": "1.0.0",
+  "type": "module",
+  "bin": {
+    "my-cli": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "pack": "bun pack"
+  }
+}
+```
+
+That configuration makes the published tarball predictable. The install step can only expose the command if the build step has already created the file and the tarball includes it.
+
+## Practical verification checklist
+
+Before publishing, confirm these points:
+
+```bash
+bun run build
+bun pack
+tar -tzf my-cli-1.0.0.tgz
+```
+
+Then verify all of the following:
+
+- `package.json` has a `bin` entry
+- the `bin` key is the command name you want users to type
+- the target file exists inside the tarball
+- the target file is in the `files` allowlist or otherwise included
+- a fresh `bun add` creates a `node_modules/.bin/<command>` link
+- `bunx <command>` runs the executable successfully
+
+If any of those checks fail, the command will not appear on `PATH`.
+
+## Takeaway
+
+Prefer an explicit `bin` object that maps the exact command name to a built file, for example `"bin": { "my-cli": "./dist/cli.js" }`, and verify the packed tarball before publishing. That combination prevents name mismatches, ensures the executable is actually shipped, and makes `bunx` and fresh installs resolve the command the same way users will.
