@@ -1,6 +1,21 @@
 {
-    "generatedAt": "2026-11-23T00:31:20.229Z",
-    "ideas": [],
+    "generatedAt": "2026-12-07T01:32:06.094Z",
+    "ideas": [
+        {
+            "cell": "bun-bin-not-on-path::bun::published-cli-entrypoint",
+            "title": "Bun Publishes a CLI but the Binary Never Appears in PATH",
+            "description": "Fix a Bun CLI package that installs without a runnable command because the binary entry is missing or misnamed.",
+            "tags": [
+                "bun",
+                "cli",
+                "npm",
+                "packaging",
+                "bin"
+            ],
+            "angle": "Explain how Bun maps `package.json` `bin` entries into the installed executable shim and why a mismatch leaves no command on PATH. Cover the exact fields to set, how to verify the packed tarball, and how to test the installed binary with `bunx` or a fresh install. The takeaway should be how to publish a CLI that actually exposes its command name.",
+            "slug": "bun-publishes-a-cli-but-the-binary-never-appears-in-path"
+        }
+    ],
     "drafted": [
         {
             "cell": "vite-dev-proxy-cookie-domain::vite::api-proxy-cookies-not-set",
