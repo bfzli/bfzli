@@ -2,19 +2,6 @@
     "generatedAt": "2026-12-14T08:47:44.390Z",
     "ideas": [
         {
-            "cell": "hono-response-streaming::hono::websocket-upgrade-timeout",
-            "title": "Hono Rejects JSON Requests with `TypeError: Response body object should not be disturbed or locked` After Reading the Body Twice",
-            "description": "Explain why a Hono request body can only be consumed once and how to structure middleware and handlers around that rule.",
-            "tags": [
-                "hono",
-                "request-body",
-                "middleware",
-                "http"
-            ],
-            "angle": "Open with the exact `TypeError` and show the body stream lifecycle in Hono's request wrapper. Explain why `c.req.json()` and `c.req.text()` consume the same underlying stream, then show how to parse once, pass the parsed value forward, or clone before reading when the runtime allows it. Include the fix for middleware ordering and the guardrails for validating JSON without double reads.",
-            "slug": "hono-rejects-json-requests-with-typeerror-response-body-object-should-not-be-disturbed-or-locked-after-reading-the-body-twice"
-        },
-        {
             "cell": "deno-permission-read::deno::file-access-denied",
             "title": "Deno Denies `Deno.readTextFile()` with `NotCapable: Requires read access to \"config.json\"`",
             "description": "Show how Deno permissions gate file reads and how to grant the narrowest safe access for local tools and scripts.",
@@ -135,19 +122,18 @@
     ],
     "drafted": [
         {
-            "cell": "bun-bin-not-on-path::bun::published-cli-entrypoint",
-            "title": "Bun Publishes a CLI but the Binary Never Appears in PATH",
-            "description": "Fix a Bun CLI package that installs without a runnable command because the binary entry is missing or misnamed.",
+            "cell": "hono-response-streaming::hono::websocket-upgrade-timeout",
+            "title": "Hono Rejects JSON Requests with `TypeError: Response body object should not be disturbed or locked` After Reading the Body Twice",
+            "description": "Explain why a Hono request body can only be consumed once and how to structure middleware and handlers around that rule.",
             "tags": [
-                "bun",
-                "cli",
-                "npm",
-                "packaging",
-                "bin"
+                "hono",
+                "request-body",
+                "middleware",
+                "http"
             ],
-            "angle": "Explain how Bun maps `package.json` `bin` entries into the installed executable shim and why a mismatch leaves no command on PATH. Cover the exact fields to set, how to verify the packed tarball, and how to test the installed binary with `bunx` or a fresh install. The takeaway should be how to publish a CLI that actually exposes its command name.",
-            "slug": "bun-publishes-a-cli-but-the-binary-never-appears-in-path",
-            "draftedAt": "2026-12-07T02:57:45.873Z"
+            "angle": "Open with the exact `TypeError` and show the body stream lifecycle in Hono's request wrapper. Explain why `c.req.json()` and `c.req.text()` consume the same underlying stream, then show how to parse once, pass the parsed value forward, or clone before reading when the runtime allows it. Include the fix for middleware ordering and the guardrails for validating JSON without double reads.",
+            "slug": "hono-rejects-json-requests-with-typeerror-response-body-object-should-not-be-disturbed-or-locked-after-reading-the-body-twice",
+            "draftedAt": "2026-12-14T09:47:05.169Z"
         }
     ]
 }
