@@ -1,0 +1,334 @@
+---
+title: "Hono Rejects JSON Requests with `TypeError: Response body object should not be disturbed or locked` After Reading the Body Twice"
+description: "Explain why a Hono request body can only be consumed once and how to structure middleware and handlers around that rule."
+tags: ["hono", "request-body", "middleware", "http"]
+date: Dec 14, 2026
+cell: "hono-response-streaming::hono::websocket-upgrade-timeout"
+---
+
+`c.req.json()` fails in Hono with `TypeError: Response body object should not be disturbed or locked` after another read has already consumed the same request body stream.
+
+## What the error means
+
+Hono wraps the incoming request in a `HonoRequest` object. Its body-reading helpers, including `c.req.json()`, `c.req.text()`, `c.req.arrayBuffer()`, and `c.req.formData()`, all read from the same underlying `Request` body stream.
+
+That stream is single-use. Once a consumer starts reading it, the stream becomes disturbed or locked. A second read attempt then fails with the runtime error:
+
+```text
+TypeError: Response body object should not be disturbed or locked
+```
+
+In practice, this means a middleware or handler has already read the request body, and a later step tries to read it again.
+
+The error text comes from the platform `fetch` implementation used by Hono runtimes such as Cloudflare Workers, Bun, Deno, and Node’s `fetch`-compatible runtime. Hono is not inventing a second body buffer for each helper. It is forwarding reads to the request stream.
+
+## How Hono’s request body lifecycle works
+
+A `Request` has a body stream, not a reusable string or object. The stream moves through a small lifecycle:
+
+1. The request arrives with an unread body.
+2. A call such as `await c.req.json()` starts consuming the body.
+3. The runtime decodes the bytes and parses JSON.
+4. The body is now disturbed, meaning it has been read.
+5. Any later read such as `await c.req.text()` or another `await c.req.json()` on the same request fails.
+
+That is why this fails:
+
+```ts
+import { Hono } from 'hono'
+
+const app = new Hono()
+
+app.use(async (c, next) => {
+  const raw = await c.req.text()
+  console.log(raw)
+  await next()
+})
+
+app.post('/users', async (c) => {
+  const body = await c.req.json()
+  return c.json(body)
+})
+```
+
+The middleware reads the body as text. The route handler then tries to parse JSON from the same stream. The second read hits the disturbed stream and throws.
+
+The reverse order fails for the same reason:
+
+```ts
+app.use(async (c, next) => {
+  await next()
+  const raw = await c.req.text()
+})
+```
+
+If the handler has already read the body, the middleware cannot read it afterward.
+
+## Why `c.req.json()` and `c.req.text()` conflict
+
+`c.req.json()` and `c.req.text()` are not independent views of the payload. They are different parsers over the same source stream.
+
+`c.req.text()` reads the bytes and decodes them as UTF-8 text.
+
+`c.req.json()` reads the bytes, decodes them as text, then runs `JSON.parse()`.
+
+Both methods must consume the entire body stream to work. Once one of them has done that, the other has nothing left to read.
+
+This also applies to any helper built on top of body consumption. For example, a JSON validation step that calls `c.req.json()` and a handler that later calls `c.req.text()` are still double-reading the same body.
+
+## The rule: read once, then reuse the parsed value
+
+The most reliable fix is to read the body exactly once, then pass the parsed result forward.
+
+If middleware needs the body, parse it in the middleware and attach the value to `c.set()`.
+
+```ts
+import { Hono } from 'hono'
+
+type Variables = {
+  jsonBody: unknown
+}
+
+const app = new Hono<{ Variables: Variables }>()
+
+app.use('/users/*', async (c, next) => {
+  const body = await c.req.json()
+  c.set('jsonBody', body)
+  await next()
+})
+
+app.post('/users', (c) => {
+  const body = c.get('jsonBody')
+  return c.json({ received: body })
+})
+```
+
+This keeps the request stream consumption in one place. The handler uses the parsed value, not the request body.
+
+If the value needs a precise type, validate it before storing it:
+
+```ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+
+const createUserSchema = z.object({
+  email: z.string().email(),
+  name: z.string().min(1),
+})
+
+type Variables = {
+  userInput: z.infer<typeof createUserSchema>
+}
+
+const app = new Hono<{ Variables: Variables }>()
+
+app.use('/users', async (c, next) => {
+  const body = await c.req.json()
+  const parsed = createUserSchema.safeParse(body)
+
+  if (!parsed.success) {
+    return c.json(
+      {
+        message: 'Invalid JSON payload',
+        issues: parsed.error.flatten(),
+      },
+      400
+    )
+  }
+
+  c.set('userInput', parsed.data)
+  await next()
+})
+
+app.post('/users', (c) => {
+  const input = c.get('userInput')
+  return c.json({ ok: true, input })
+})
+```
+
+This pattern avoids a second body read and keeps validation and business logic separate.
+
+## Middleware ordering controls who is allowed to read the body
+
+In Hono, middleware order matters. A middleware earlier in the chain runs before later middleware and before the route handler. If an early middleware reads the body, later layers must not read it again.
+
+Use this structure when one middleware owns body parsing:
+
+```ts
+app.use('/api/*', async (c, next) => {
+  if (c.req.method === 'POST' || c.req.method === 'PUT' || c.req.method === 'PATCH') {
+    const body = await c.req.json()
+    c.set('body', body)
+  }
+  await next()
+})
+
+app.post('/api/users', (c) => {
+  const body = c.get('body')
+  return c.json({ body })
+})
+```
+
+Use this structure when only the handler should parse:
+
+```ts
+app.use('/api/*', async (c, next) => {
+  // Do not call c.req.json() here.
+  await next()
+})
+
+app.post('/api/users', async (c) => {
+  const body = await c.req.json()
+  return c.json({ body })
+})
+```
+
+A common failure mode is a logging middleware that reads the body for debugging and a handler that also reads it for parsing. Logging should not consume the request unless the body is intentionally handed off afterward.
+
+## Cloning before reading, when the runtime allows it
+
+If you need to inspect the request body in two different places, you must clone the request before either reader consumes it.
+
+The platform `Request` object supports `clone()` while the body is still available. Hono exposes the underlying request as `c.req.raw`.
+
+```ts
+app.use('/webhook/*', async (c, next) => {
+  const cloned = c.req.raw.clone()
+
+  const rawText = await cloned.text()
+  console.log(rawText)
+
+  await next()
+})
+```
+
+The original request is still unread, so the downstream handler can parse it normally:
+
+```ts
+app.post('/webhook/stripe', async (c) => {
+  const event = await c.req.json()
+  return c.json({ received: true, type: event.type })
+})
+```
+
+Cloning is useful when one consumer needs the raw text and another needs parsed JSON. But it is not free. `clone()` typically tees the stream, which may buffer data and increase memory use. For large bodies, it is usually better to read once and store the result than to clone casually.
+
+Use cloning only when you truly need two independent reads.
+
+## A practical pattern for validation without double reads
+
+Validation middleware often causes this error because it wants to inspect the input before the handler runs. The safe pattern is:
+
+1. Read once.
+2. Validate the parsed value.
+3. Store the validated value.
+4. Let the handler use the stored value.
+
+With Hono and Zod:
+
+```ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+
+const schema = z.object({
+  title: z.string().min(1),
+  published: z.boolean().optional(),
+})
+
+type Variables = {
+  payload: z.infer<typeof schema>
+}
+
+const app = new Hono<{ Variables: Variables }>()
+
+const validateJson = async (c: any, next: any) => {
+  const parsed = schema.safeParse(await c.req.json())
+
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: 'Validation failed',
+        details: parsed.error.issues,
+      },
+      400
+    )
+  }
+
+  c.set('payload', parsed.data)
+  await next()
+}
+
+app.post('/posts', validateJson, (c) => {
+  const payload = c.get('payload')
+  return c.json({ created: payload })
+})
+```
+
+The important part is that `schema.safeParse(await c.req.json())` happens once. The handler never calls `c.req.json()` again.
+
+If multiple route handlers need the same parsed input, keep the parsed value in `c.set()`, not by re-reading the request.
+
+## Guardrails for logging and debugging
+
+Debugging middleware often causes accidental double reads. Do not use body-reading helpers in generic logging middleware unless that middleware is also the only parser.
+
+Avoid this:
+
+```ts
+app.use(async (c, next) => {
+  const body = await c.req.text()
+  console.log({ path: c.req.path, body })
+  await next()
+})
+```
+
+That makes every later body parse fail.
+
+Prefer one of these options instead:
+
+- Log only metadata such as path, method, and headers.
+- Parse once and store the body for later layers.
+- Clone the request before reading the clone.
+
+Metadata-only logging is safest:
+
+```ts
+app.use(async (c, next) => {
+  console.log({
+    method: c.req.method,
+    path: c.req.path,
+    contentType: c.req.header('content-type'),
+  })
+  await next()
+})
+```
+
+If raw body logging is required, centralize it in the same middleware that owns parsing, then pass the parsed value forward.
+
+## Runtime-specific notes
+
+The disturbed-or-locked behavior comes from the runtime `fetch` implementation, not from Hono alone. That means the same rule applies across environments that use web-standard `Request` bodies.
+
+The exact error text can vary slightly by runtime, but the core failure is the same:
+
+- the body has already been read, or
+- the body is locked by an active reader, or
+- the body cannot be re-consumed.
+
+Hono’s `c.req.json()` and `c.req.text()` are convenience wrappers around that same underlying stream contract. They do not bypass it.
+
+## When to use each fix
+
+Prefer parse-once-and-pass-forward for almost all application code. It is the simplest and most memory-efficient option.
+
+Use `c.set()` when middleware and handlers need the same parsed value.
+
+Use request cloning only when two independent consumers truly need their own body reads and the runtime supports it.
+
+Use validation middleware that consumes the body only if no later code will read from the request directly.
+
+## Keep the request body single-owner
+
+A Hono request body should have one reader. After that, work with the parsed result, not the stream. `c.req.json()` and `c.req.text()` are interchangeable only in the sense that either one will consume the body once; they are not safe to call in sequence on the same request.
+
+The safest structure is to read exactly once in the earliest layer that needs the data, validate immediately, store the parsed value with `c.set()`, and avoid any later direct body reads. When two independent reads are unavoidable, clone the request before either read begins.
