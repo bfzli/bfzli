@@ -1,6 +1,138 @@
 {
-    "generatedAt": "2026-12-07T01:32:06.094Z",
-    "ideas": [],
+    "generatedAt": "2026-12-14T08:47:44.390Z",
+    "ideas": [
+        {
+            "cell": "hono-response-streaming::hono::websocket-upgrade-timeout",
+            "title": "Hono Rejects JSON Requests with `TypeError: Response body object should not be disturbed or locked` After Reading the Body Twice",
+            "description": "Explain why a Hono request body can only be consumed once and how to structure middleware and handlers around that rule.",
+            "tags": [
+                "hono",
+                "request-body",
+                "middleware",
+                "http"
+            ],
+            "angle": "Open with the exact `TypeError` and show the body stream lifecycle in Hono's request wrapper. Explain why `c.req.json()` and `c.req.text()` consume the same underlying stream, then show how to parse once, pass the parsed value forward, or clone before reading when the runtime allows it. Include the fix for middleware ordering and the guardrails for validating JSON without double reads.",
+            "slug": "hono-rejects-json-requests-with-typeerror-response-body-object-should-not-be-disturbed-or-locked-after-reading-the-body-twice"
+        },
+        {
+            "cell": "deno-permission-read::deno::file-access-denied",
+            "title": "Deno Denies `Deno.readTextFile()` with `NotCapable: Requires read access to \"config.json\"`",
+            "description": "Show how Deno permissions gate file reads and how to grant the narrowest safe access for local tools and scripts.",
+            "tags": [
+                "deno",
+                "permissions",
+                "filesystem",
+                "runtime"
+            ],
+            "angle": "Start with the literal `NotCapable` error and name the denied path. Explain Deno's permission model, why bare file access is blocked by default, and how `--allow-read=config.json`, `deno.json` task permissions, or `--allow-read` change the runtime behavior. Cover relative paths, cwd differences, and how to verify the script needs only the minimum permission set.",
+            "slug": "deno-denies-deno-readtextfile-with-notcapable-requires-read-access-to-config-json"
+        },
+        {
+            "cell": "cloudflare-workers-request-size::cloudflare-workers::oversized-upload",
+            "title": "Cloudflare Workers Reject Large Uploads with `413 Request Entity Too Large` Before Your Code Runs",
+            "description": "Describe the request-size limit in Workers and how to handle oversized uploads with direct-to-storage flows or chunking.",
+            "tags": [
+                "cloudflare-workers",
+                "upload",
+                "http",
+                "limits"
+            ],
+            "angle": "Open with the 413 response and state that the Worker never receives the full body once the platform limit is exceeded. Explain the edge/runtime constraint, where the body size is enforced, and why buffering the request in code cannot fix it. Show practical alternatives: presigned uploads to R2 or S3, client-side chunking, and early validation of content length.",
+            "slug": "cloudflare-workers-reject-large-uploads-with-413-request-entity-too-large-before-your-code-runs"
+        },
+        {
+            "cell": "nextjs-hydration-form-control::nextjs::controlled-input-mismatch",
+            "title": "Next.js Hydration Mismatch: `A component is changing an uncontrolled input to be controlled` in a Form",
+            "description": "Explain why an input changes control mode between server and client and how to keep the rendered props stable.",
+            "tags": [
+                "nextjs",
+                "react",
+                "hydration",
+                "forms"
+            ],
+            "angle": "Open with the exact React warning and identify the input element that flips from `defaultValue` to `value` or from `undefined` to a string. Explain how server-rendered markup and the first client render must agree, then show how to initialize state consistently, avoid conditional `value` props, and separate read-only from editable fields. Include what to check in async form defaults and route-driven state.",
+            "slug": "next-js-hydration-mismatch-a-component-is-changing-an-uncontrolled-input-to-be-controlled-in-a-form"
+        },
+        {
+            "cell": "bun-workspace-binary::bun::local-script-command",
+            "title": "Bun Workspaces Cannot Run a Package Script Because `bun run` Resolves the Wrong Workspace Binary",
+            "description": "Show how Bun picks workspace executables and how to make package-local scripts resolve the intended command.",
+            "tags": [
+                "bun",
+                "workspaces",
+                "package-json",
+                "cli"
+            ],
+            "angle": "Open with the exact command failure or wrong executable resolution and identify the workspace layout that triggers it. Explain how Bun resolves `package.json` scripts, `bin` entries, and local workspace dependencies, then show how to pin the script to the package root or invoke the binary through the correct workspace context. Cover `bun run --cwd`, workspace filtering, and when a direct path is safer than name-based resolution.",
+            "slug": "bun-workspaces-cannot-run-a-package-script-because-bun-run-resolves-the-wrong-workspace-binary"
+        },
+        {
+            "cell": "node-commonjs-json-import::node::json-module-esm",
+            "title": "Node Refuses `require('./config.json')` in an ES Module Package with `ERR_REQUIRE_ESM`",
+            "description": "Explain why JSON and package type settings change module loading and how to import config safely in Node.",
+            "tags": [
+                "node",
+                "esm",
+                "commonjs",
+                "json",
+                "modules"
+            ],
+            "angle": "Open with the exact `ERR_REQUIRE_ESM` and show the file type combination that produces it. Explain Node's package boundary rules, how `type: module` changes `.js` resolution, and why a CommonJS `require()` path can fail even when the target looks like plain JSON or a transpiled helper. Show the supported fixes: `import config from './config.json' with assert { type: 'json' }`, `createRequire()`, renaming files to `.cjs`, or moving the config load to an ESM-compatible path.",
+            "slug": "node-refuses-require-config-json-in-an-es-module-package-with-err-require-esm"
+        },
+        {
+            "cell": "vite-module-federation-public-path::vite::remote-chunk-loading",
+            "title": "Vite Cannot Load a Federated Remote Chunk Because `__federation_method_getRemote` Points at the Wrong URL",
+            "description": "Describe the remote entry resolution problem in Vite module federation and how to fix the public path and remote URL mapping.",
+            "tags": [
+                "vite",
+                "module-federation",
+                "chunks",
+                "frontend"
+            ],
+            "angle": "Open with the missing remote chunk or failed fetch and name the exact federation runtime symbol involved. Explain how Vite builds chunk URLs, why the remote entry's base URL matters, and how mismatched `base`, asset hosting, or reverse proxies break runtime loading. Show how to configure the remote URL, public path, and deployment base so chunk requests resolve to the published assets.",
+            "slug": "vite-cannot-load-a-federated-remote-chunk-because-federation-method-getremote-points-at-the-wrong-url"
+        },
+        {
+            "cell": "docker-entrypoint-permissions::docker::non-root-write-failure",
+            "title": "Docker Containers Fail with `EACCES: permission denied, mkdir '/app/.cache'` When the Image Runs as Non-Root",
+            "description": "Show why a non-root container cannot write to the app directory and how to fix ownership, permissions, or mount points.",
+            "tags": [
+                "docker",
+                "permissions",
+                "filesystem",
+                "containers"
+            ],
+            "angle": "Open with the exact `EACCES` path and identify whether the failure happens during startup, build, or a mounted volume write. Explain Linux file ownership inside containers, why `USER node` or another non-root user cannot write to root-owned directories, and how bind mounts can override image permissions. Show the fixes: `chown` during build, write to a dedicated volume, or point caches and temp files at a writable path.",
+            "slug": "docker-containers-fail-with-eacces-permission-denied-mkdir-app-cache-when-the-image-runs-as-non-root"
+        },
+        {
+            "cell": "astro-islands-client-only::astro::island-hydration-delay",
+            "title": "Astro Hydrates a Client Component Too Late and the Button Stays Inert After Page Load",
+            "description": "Explain why an Astro island may render HTML without immediate interactivity and how hydration directives control when client code starts.",
+            "tags": [
+                "astro",
+                "hydration",
+                "islands",
+                "javascript"
+            ],
+            "angle": "Open with the symptom of a rendered component that never becomes interactive at the expected time. Explain Astro's client directives, how `client:load`, `client:idle`, and `client:visible` change when the browser downloads and runs the island script, and why missing hydration or the wrong directive leaves static markup only. Show how to choose the right directive for interactive controls and how to confirm the island script is present in the page.",
+            "slug": "astro-hydrates-a-client-component-too-late-and-the-button-stays-inert-after-page-load"
+        },
+        {
+            "cell": "remix-query-param-reload::remix::search-param-state",
+            "title": "Remix Reloads the Route on `useSearchParams()` Changes Because the Loader Depends on the Query String",
+            "description": "Show how Remix treats search params as loader inputs and how to update URL state without unnecessary full reload behavior.",
+            "tags": [
+                "remix",
+                "search-params",
+                "routing",
+                "state"
+            ],
+            "angle": "Open with the route reload or loader re-run caused by a search param update. Explain that Remix keys loader requests by URL, so changing the query string is a navigation, not a local state mutation. Show how to separate UI state from loader-driven filters, debounce updates, use `replace` when appropriate, and keep loader work bounded to the params that truly matter.",
+            "slug": "remix-reloads-the-route-on-usesearchparams-changes-because-the-loader-depends-on-the-query-string"
+        }
+    ],
     "drafted": [
         {
             "cell": "bun-bin-not-on-path::bun::published-cli-entrypoint",
