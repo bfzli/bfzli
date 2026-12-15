@@ -1,0 +1,278 @@
+---
+title: "Deno Denies `Deno.readTextFile()` with `NotCapable: Requires read access to \"config.json\"`"
+description: "Show how Deno permissions gate file reads and how to grant the narrowest safe access for local tools and scripts."
+tags: ["deno", "permissions", "filesystem", "runtime"]
+date: Dec 15, 2026
+cell: "deno-permission-read::deno::file-access-denied"
+---
+
+`Deno.readTextFile("config.json")` fails with `NotCapable: Requires read access to "config.json"` when the script runs without file-read permission.
+
+## Why this error happens
+
+Deno does not let scripts read arbitrary files by default. File system access is denied unless the runtime is started with an explicit permission flag or the permission is granted through a task configuration.
+
+`Deno.readTextFile()` is part of the standard `Deno` API, but the API call still goes through the permission system. The function itself is not enough to authorize the read. When the runtime evaluates the path `"config.json"`, it checks whether the current process has `read` permission for that path. If not, it returns a `NotCapable` error.
+
+That design is intentional. Deno starts from a deny-by-default model, so a script cannot silently read nearby files, environment secrets, or project configuration unless access is requested up front.
+
+A minimal example looks like this:
+
+```ts
+const configText = await Deno.readTextFile("config.json");
+console.log(configText);
+```
+
+Run without permissions:
+
+```sh
+deno run read_config.ts
+```
+
+The failure is typically:
+
+```text
+NotCapable: Requires read access to "config.json", run again with the --allow-read flag
+```
+
+The exact wording can vary slightly by Deno version, but the denied path and `NotCapable` error are the important parts.
+
+## How Deno evaluates file reads
+
+Deno does not treat `"config.json"` as a special case. It resolves the path relative to the current working directory, then checks whether that resolved location is covered by the granted permission set.
+
+For a relative path, the working directory matters. If the script is launched from the project root, `"config.json"` refers to `./config.json` in that directory. If the script is launched from a different directory, the same relative path points somewhere else.
+
+That means this command:
+
+```sh
+deno run tools/read_config.ts
+```
+
+may succeed only if the current directory contains `config.json`, while this command:
+
+```sh
+cd tools
+deno run read_config.ts
+```
+
+may fail or target a different file, depending on where `config.json` is relative to `tools`.
+
+This is not just a convenience detail. Deno’s permission check is path-based, so the path you pass to `Deno.readTextFile()` and the directory from which you launch `deno run` both affect whether access is authorized.
+
+If a script needs a predictable target, prefer resolving the file relative to the module location rather than relying on the process working directory.
+
+```ts
+const configUrl = new URL("./config.json", import.meta.url);
+const configText = await Deno.readTextFile(configUrl);
+console.log(configText);
+```
+
+This still requires read permission, but it removes ambiguity about where `"config.json"` is expected to live.
+
+## Granting the narrowest permission
+
+If the script only needs one file, grant access only to that file.
+
+```sh
+deno run --allow-read=config.json read_config.ts
+```
+
+This tells Deno to allow reads for exactly `config.json` in the current working directory, not every file on the machine. That is the narrowest useful grant for a single local file.
+
+If the script reads a directory of files, you can grant a directory instead of individual files:
+
+```sh
+deno run --allow-read=./config read_many.ts
+```
+
+That permits reads beneath `./config`, but not unrelated paths.
+
+The same rule applies if the file is referenced via an absolute path. Deno compares the requested path to the allowed path scope. If the scope does not cover the request, the read is blocked.
+
+Use the narrowest scope that matches the script’s actual file access. A broad `--allow-read` removes the guardrails entirely.
+
+## What `--allow-read` changes
+
+`--allow-read` disables the read restriction for the process. After it is enabled, `Deno.readTextFile()` can open any file the OS user account can access.
+
+```sh
+deno run --allow-read read_config.ts
+```
+
+That fixes the error, but it also permits reads from every readable location on the host. For local tooling, that is often wider than necessary.
+
+Mechanically, the difference is simple:
+
+- `deno run read_config.ts` denies file reads unless another permission source grants them.
+- `deno run --allow-read=config.json read_config.ts` allows the one path.
+- `deno run --allow-read read_config.ts` allows all reads.
+
+If a script only needs a configuration file in the project directory, the first fix is usually too narrow to be useful, while the third is broader than needed.
+
+## Using `deno.json` task permissions
+
+For project scripts, permissions can be encoded in `deno.json` tasks. This avoids repeating the same flags manually and keeps the permission scope next to the command definition.
+
+Example `deno.json`:
+
+```json
+{
+  "tasks": {
+    "read-config": "deno run --allow-read=config.json read_config.ts"
+  }
+}
+```
+
+Run it with:
+
+```sh
+deno task read-config
+```
+
+This is functionally equivalent to calling `deno run` directly with `--allow-read=config.json`, but it centralizes the allowed scope.
+
+A task is especially useful when several contributors or automation jobs need the same command. The permission requirement stays explicit instead of being hidden in a shell alias or a wrapper script.
+
+If the script needs a file under a subdirectory, encode that path exactly:
+
+```json
+{
+  "tasks": {
+    "read-config": "deno run --allow-read=./config/config.json tools/read_config.ts"
+  }
+}
+```
+
+This still permits only the declared path.
+
+## Why bare reads are blocked by default
+
+Deno’s default behavior is to prevent scripts from touching the file system unless the runtime has been asked to allow it. That matters because a script can do more than read a config file. It can also read SSH keys, API tokens, source files, or anything else on the local machine that the OS user can access.
+
+Without a permission gate, a single imported module could read local files without the caller noticing. Deno avoids that by requiring the host command to opt in.
+
+This is why a seemingly harmless call like `await Deno.readTextFile("config.json")` fails when launched with no permission flags. The runtime is not checking whether the file looks safe. It is checking whether any file read is allowed at all, and then whether the requested path falls inside that allowance.
+
+## Relative paths and `cwd`
+
+`Deno.readTextFile("config.json")` depends on `cwd`, the current working directory. That affects both the path resolution and the permission match.
+
+Consider this layout:
+
+```text
+project/
+  config.json
+  tools/
+    read_config.ts
+```
+
+If `read_config.ts` contains:
+
+```ts
+const text = await Deno.readTextFile("config.json");
+console.log(text);
+```
+
+then this command works only when the current directory is `project`:
+
+```sh
+deno run --allow-read=config.json tools/read_config.ts
+```
+
+From inside `tools/`, the same script looks for `tools/config.json`, which is a different file. The permission flag also needs to match that path if the read target changes.
+
+A more stable version resolves from the module file:
+
+```ts
+const configPath = new URL("../config.json", import.meta.url);
+const text = await Deno.readTextFile(configPath);
+console.log(text);
+```
+
+Then the corresponding permission can be granted to the exact file path as launched from the root:
+
+```sh
+deno run --allow-read=config.json tools/read_config.ts
+```
+
+If the script is intended to be run from multiple working directories, path resolution should be explicit. Otherwise, the same code can fail because it is requesting a different path than the permission scope allows.
+
+## How to verify the minimum permission set
+
+The practical check is simple: run the script with the smallest read scope that should be sufficient, then remove any broader fallback.
+
+If `--allow-read=config.json` succeeds, the script does not need broader file access for that path.
+
+```sh
+deno run --allow-read=config.json read_config.ts
+```
+
+If it fails because the script also reads another file, the error will name the next denied path. Add only that path or directory, not a blanket `--allow-read`, unless the script genuinely needs unrestricted reads.
+
+A useful way to test the permission boundary is to start from no read access and expand only when the runtime reports a denial:
+
+```sh
+deno run read_config.ts
+deno run --allow-read=config.json read_config.ts
+deno run --allow-read=config.json,./schema read_config.ts
+```
+
+That pattern shows exactly which files are necessary.
+
+If the script uses libraries that touch the file system indirectly, inspect the actual calls rather than assuming the top-level code is the only reader. Some helpers read local files such as templates, certificates, or JSON schema files. The permission requirement applies to the final system call, not just the visible line in your script.
+
+## Common command patterns
+
+Single file in the current directory:
+
+```sh
+deno run --allow-read=config.json read_config.ts
+```
+
+Single file from a task:
+
+```json
+{
+  "tasks": {
+    "config": "deno run --allow-read=config.json read_config.ts"
+  }
+}
+```
+
+Entire directory:
+
+```sh
+deno run --allow-read=./config read_many.ts
+```
+
+Unrestricted reads:
+
+```sh
+deno run --allow-read read_config.ts
+```
+
+The first pattern is the safest default when the script only needs one known file. The second is convenient for teams and automation. The third is justified only when the script truly needs broad file-system access.
+
+## When `Deno.readTextFile()` is the right API
+
+`Deno.readTextFile()` is appropriate when the file is local and the script can tolerate Deno’s permission checks. It returns the file as a string, so it fits configuration files, small text assets, and local metadata.
+
+For JSON, the common pattern is:
+
+```ts
+const raw = await Deno.readTextFile("config.json");
+const config = JSON.parse(raw) as { port: number; host: string };
+
+console.log(config.port);
+```
+
+This still requires read permission for `config.json`. Parsing the contents does not change the permission model.
+
+If the path is dynamic, make sure the runtime grant covers the full set of possible paths. A hard-coded `--allow-read=config.json` is not enough for code that may open `./config.dev.json` or files under a `./configs` directory.
+
+## Closing the gap
+
+Prefer `--allow-read=config.json` when the script needs one specific file. Prefer a `deno.json` task when the permission is part of a reusable project command. Use `--allow-read` only when the script genuinely needs broad file access and no narrower scope is practical.
+
+The problem returns when the path changes silently, `cwd` changes, or a helper starts reading additional files. Keep the path explicit, keep the permission scope minimal, and match the grant to the exact file or directory the script actually reads.
