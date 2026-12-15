@@ -2,19 +2,6 @@
     "generatedAt": "2026-12-14T08:47:44.390Z",
     "ideas": [
         {
-            "cell": "deno-permission-read::deno::file-access-denied",
-            "title": "Deno Denies `Deno.readTextFile()` with `NotCapable: Requires read access to \"config.json\"`",
-            "description": "Show how Deno permissions gate file reads and how to grant the narrowest safe access for local tools and scripts.",
-            "tags": [
-                "deno",
-                "permissions",
-                "filesystem",
-                "runtime"
-            ],
-            "angle": "Start with the literal `NotCapable` error and name the denied path. Explain Deno's permission model, why bare file access is blocked by default, and how `--allow-read=config.json`, `deno.json` task permissions, or `--allow-read` change the runtime behavior. Cover relative paths, cwd differences, and how to verify the script needs only the minimum permission set.",
-            "slug": "deno-denies-deno-readtextfile-with-notcapable-requires-read-access-to-config-json"
-        },
-        {
             "cell": "cloudflare-workers-request-size::cloudflare-workers::oversized-upload",
             "title": "Cloudflare Workers Reject Large Uploads with `413 Request Entity Too Large` Before Your Code Runs",
             "description": "Describe the request-size limit in Workers and how to handle oversized uploads with direct-to-storage flows or chunking.",
@@ -122,18 +109,18 @@
     ],
     "drafted": [
         {
-            "cell": "hono-response-streaming::hono::websocket-upgrade-timeout",
-            "title": "Hono Rejects JSON Requests with `TypeError: Response body object should not be disturbed or locked` After Reading the Body Twice",
-            "description": "Explain why a Hono request body can only be consumed once and how to structure middleware and handlers around that rule.",
+            "cell": "deno-permission-read::deno::file-access-denied",
+            "title": "Deno Denies `Deno.readTextFile()` with `NotCapable: Requires read access to \"config.json\"`",
+            "description": "Show how Deno permissions gate file reads and how to grant the narrowest safe access for local tools and scripts.",
             "tags": [
-                "hono",
-                "request-body",
-                "middleware",
-                "http"
+                "deno",
+                "permissions",
+                "filesystem",
+                "runtime"
             ],
-            "angle": "Open with the exact `TypeError` and show the body stream lifecycle in Hono's request wrapper. Explain why `c.req.json()` and `c.req.text()` consume the same underlying stream, then show how to parse once, pass the parsed value forward, or clone before reading when the runtime allows it. Include the fix for middleware ordering and the guardrails for validating JSON without double reads.",
-            "slug": "hono-rejects-json-requests-with-typeerror-response-body-object-should-not-be-disturbed-or-locked-after-reading-the-body-twice",
-            "draftedAt": "2026-12-14T09:47:05.169Z"
+            "angle": "Start with the literal `NotCapable` error and name the denied path. Explain Deno's permission model, why bare file access is blocked by default, and how `--allow-read=config.json`, `deno.json` task permissions, or `--allow-read` change the runtime behavior. Cover relative paths, cwd differences, and how to verify the script needs only the minimum permission set.",
+            "slug": "deno-denies-deno-readtextfile-with-notcapable-requires-read-access-to-config-json",
+            "draftedAt": "2026-12-15T15:52:58.632Z"
         }
     ]
 }
