@@ -1,0 +1,341 @@
+---
+title: "Cloudflare Workers Reject Large Uploads with `413 Request Entity Too Large` Before Your Code Runs"
+description: "Describe the request-size limit in Workers and how to handle oversized uploads with direct-to-storage flows or chunking."
+tags: ["cloudflare-workers", "upload", "http", "limits"]
+date: Dec 16, 2026
+cell: "cloudflare-workers-request-size::cloudflare-workers::oversized-upload"
+---
+
+A Cloudflare Workers request returns `413 Request Entity Too Large` before the Worker can read the full upload body. Once the platform request-size limit is exceeded, the body is rejected at the edge/runtime boundary and the Worker never receives the complete payload.
+
+## What the `413` means in Workers
+
+Cloudflare Workers run at the edge, in a runtime that sits in front of application code. Request bodies are not streamed to user code without limits. The platform enforces a maximum request size before the `fetch` event reaches your handler with a full body.
+
+That distinction matters.
+
+If the request is larger than the limit, the failure is not caused by your parsing code, multipart library, or `await request.arrayBuffer()`. The request is rejected earlier, and no amount of buffering inside the Worker can recover data that was never delivered to the runtime.
+
+This is different from an application-level validation error. A `413` from Workers is a platform response. The code in your Worker is not the place where the limit is enforced, so the Worker cannot “catch” an oversized request and process it anyway.
+
+For example, a Worker like this only sees requests that have already passed the platform limit:
+
+```ts
+export default {
+  async fetch(request: Request): Promise<Response> {
+    const body = await request.arrayBuffer();
+    return new Response(`received ${body.byteLength} bytes`);
+  },
+};
+```
+
+If the incoming upload is beyond the allowed size for Workers, this handler is never given the full body to buffer.
+
+## Where the size limit is enforced
+
+The limit is enforced at the edge before request data is fully exposed to the Worker runtime. The exact rejection point is outside your code path.
+
+The important consequence is that the following patterns do not fix the problem:
+
+- `await request.text()`
+- `await request.arrayBuffer()`
+- streaming the body into `new Response(request.body)`
+- parsing multipart form data in code
+- piping the request into another fetch from inside the Worker
+
+All of these assume the body has already entered the Worker. For an oversized request, that assumption is false.
+
+In practice, the platform may allow a portion of the body to reach the runtime for smaller requests, but once the request crosses the limit, the connection is rejected and the upload never becomes available as a complete `ReadableStream` in your code.
+
+This is why increasing buffer sizes, changing parsers, or switching from JSON to multipart does not help. The failure happens before application logic can change the outcome.
+
+## How to confirm the request is too large
+
+The client sees `413 Request Entity Too Large`. That response is enough to identify a platform-level size rejection when the route is a Worker endpoint.
+
+A minimal reproduction can be as simple as a large `curl` upload:
+
+```bash
+dd if=/dev/zero bs=1M count=20 of=/tmp/large.bin
+curl -i -X POST \
+  --data-binary @/tmp/large.bin \
+  https://example.workers.dev/upload
+```
+
+If the Worker is behind the request-size limit, the response will be `413` and the handler won’t be able to inspect the entire body.
+
+For debugging smaller requests, a Worker that logs body size can confirm normal behavior:
+
+```ts
+export default {
+  async fetch(request: Request): Promise<Response> {
+    const contentLength = request.headers.get("content-length");
+    const body = await request.arrayBuffer();
+
+    return new Response(
+      JSON.stringify({
+        contentLength,
+        receivedBytes: body.byteLength,
+      }),
+      {
+        headers: { "content-type": "application/json" },
+      },
+    );
+  },
+};
+```
+
+That code is useful only when the request is already within the allowed envelope. It cannot bypass the platform limit.
+
+## Why buffering in code cannot fix it
+
+A common instinct is to read the body incrementally and accumulate it in memory, or to use a stream parser so the Worker never holds the whole file at once.
+
+That does not address the failure mode.
+
+The limit is not about your heap usage. It is about the maximum request size the platform accepts for a Worker request. Even if your code could process an infinite stream with zero buffering, the runtime still has to receive the request first. If the request is rejected before the Worker gets control, streaming logic is irrelevant.
+
+This is the key mechanism:
+
+1. The client sends a large upload.
+2. Cloudflare’s edge checks the request size.
+3. If the request exceeds the platform limit, the edge returns `413`.
+4. Your Worker code never gets the full body.
+
+So the fix is architectural. The upload path has to avoid routing large file bytes through the Worker request itself.
+
+## Prefer direct-to-storage uploads
+
+The most reliable pattern is to upload large objects directly from the client to object storage, then send only metadata or a completion signal through the Worker.
+
+Cloudflare R2 and Amazon S3 both support presigned uploads. The Worker can generate a short-lived signed URL, and the browser uploads the file directly to storage without passing the bytes through the Worker request limit.
+
+This keeps the Worker in the control plane, not the data plane.
+
+### Presigned upload to R2 from a Worker
+
+Cloudflare R2 supports S3-compatible APIs, so the standard AWS SDK for JavaScript v3 can generate presigned URLs.
+
+Install the packages:
+
+```bash
+npm install @aws-sdk/client-s3 @aws-sdk/s3-request-presigner
+```
+
+Example Worker code:
+
+```ts
+import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+
+export interface Env {
+  R2_BUCKET: string;
+  R2_ACCESS_KEY_ID: string;
+  R2_SECRET_ACCESS_KEY: string;
+  R2_ACCOUNT_ID: string;
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const { pathname } = new URL(request.url);
+
+    if (request.method === "POST" && pathname === "/sign-upload") {
+      const { key, contentType } = (await request.json()) as {
+        key: string;
+        contentType: string;
+      };
+
+      const client = new S3Client({
+        region: "auto",
+        endpoint: `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+        credentials: {
+          accessKeyId: env.R2_ACCESS_KEY_ID,
+          secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+        },
+      });
+
+      const command = new PutObjectCommand({
+        Bucket: env.R2_BUCKET,
+        Key: key,
+        ContentType: contentType,
+      });
+
+      const url = await getSignedUrl(client, command, { expiresIn: 60 });
+
+      return Response.json({ url });
+    }
+
+    return new Response("not found", { status: 404 });
+  },
+};
+```
+
+The client can then upload directly:
+
+```ts
+async function uploadFile(file: File) {
+  const signResponse = await fetch("/sign-upload", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      key: `uploads/${crypto.randomUUID()}-${file.name}`,
+      contentType: file.type || "application/octet-stream",
+    }),
+  });
+
+  if (!signResponse.ok) {
+    throw new Error(`signing failed: ${signResponse.status}`);
+  }
+
+  const { url } = (await signResponse.json()) as { url: string };
+
+  const uploadResponse = await fetch(url, {
+    method: "PUT",
+    headers: {
+      "content-type": file.type || "application/octet-stream",
+    },
+    body: file,
+  });
+
+  if (!uploadResponse.ok) {
+    throw new Error(`upload failed: ${uploadResponse.status}`);
+  }
+}
+```
+
+The Worker only handles a small JSON request. The file bytes go directly to R2, which is built for that workload.
+
+### Presigned upload to S3
+
+The same pattern works with S3. The Worker issues the presigned URL, and the browser uploads directly to the bucket.
+
+Server-side signing is similar:
+
+```ts
+import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+
+const client = new S3Client({
+  region: "us-east-1",
+  credentials: {
+    accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
+    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
+  },
+});
+
+export async function signUpload(key: string, contentType: string) {
+  const command = new PutObjectCommand({
+    Bucket: process.env.S3_BUCKET!,
+    Key: key,
+    ContentType: contentType,
+  });
+
+  return getSignedUrl(client, command, { expiresIn: 60 });
+}
+```
+
+The same constraint applies: the application server or Worker only signs the upload. The large payload does not traverse the Worker request path.
+
+## Use chunking when the destination requires it
+
+Some storage APIs or application workflows need chunked uploads rather than a single object `PUT`. Chunking can also help when uploads must be resumable or when the client is on a flaky connection.
+
+The client sends smaller pieces, each below the Worker request limit, and the server coordinates the upload session.
+
+A common design is:
+
+1. The client asks the Worker to create an upload session.
+2. The Worker returns an upload ID and per-chunk signing information.
+3. The client uploads each chunk directly to storage or to chunk-specific endpoints.
+4. The Worker finalizes the upload after all parts are present.
+
+For S3-compatible storage, multipart upload is the standard approach. The Worker can create the multipart upload and presign each `UploadPart` request.
+
+The mechanism is the same as direct upload, but the object is assembled from parts instead of a single body.
+
+This is more complex than a simple presigned `PUT`, so use it when resumability or very large files require it. For most uploads, direct-to-storage single-object uploads are simpler.
+
+## Validate `Content-Length` early
+
+Early validation does not bypass the platform limit, but it can prevent wasted work and provide a cleaner application response for requests that are within the Worker’s reach.
+
+If the request includes a `Content-Length` header, check it before reading the body:
+
+```ts
+const MAX_BYTES = 10 * 1024 * 1024; // 10 MiB
+
+export default {
+  async fetch(request: Request): Promise<Response> {
+    const contentLength = request.headers.get("content-length");
+
+    if (contentLength !== null) {
+      const size = Number(contentLength);
+      if (Number.isFinite(size) && size > MAX_BYTES) {
+        return new Response("payload too large", { status: 413 });
+      }
+    }
+
+    const body = await request.arrayBuffer();
+
+    if (body.byteLength > MAX_BYTES) {
+      return new Response("payload too large", { status: 413 });
+    }
+
+    return new Response("ok");
+  },
+};
+```
+
+This is useful for application-level limits below the Worker platform limit. For example, if the endpoint should reject files above 10 MiB even though the platform might allow larger requests, early validation avoids parsing the body unnecessarily.
+
+It also provides a clearer failure mode for clients that send a declared size. But it does not solve the Workers platform `413` for uploads that exceed the edge limit itself, because such requests may never reach the branch that checks the header.
+
+If you accept multipart uploads, the same check should be applied before any parser is invoked. If the size is too large, stop before allocating buffers or building form-data structures.
+
+## Don’t depend on `request.body` for oversized uploads
+
+Workers expose the body as a stream for requests that are accepted by the platform. That can lead to the assumption that streaming can be used to process arbitrarily large files.
+
+It can’t, not across the platform limit.
+
+This Worker still fails for oversized uploads:
+
+```ts
+export default {
+  async fetch(request: Request): Promise<Response> {
+    if (!request.body) {
+      return new Response("missing body", { status: 400 });
+    }
+
+    const reader = request.body.getReader();
+    let total = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+    }
+
+    return new Response(`read ${total} bytes`);
+  },
+};
+```
+
+The code is a valid streaming reader, but the stream only exists after the request has been accepted. It does not change the platform’s request-size gate.
+
+## Practical routing strategy
+
+For upload endpoints behind Workers, split the traffic by size and responsibility:
+
+- Small metadata requests go through the Worker.
+- Large file bytes go directly to R2 or S3.
+- The Worker signs upload URLs, stores upload state, or finalizes metadata after the client completes the transfer.
+- Application-level limits use `Content-Length` checks and explicit `413` responses.
+
+That architecture avoids the platform limit entirely for large objects and keeps Worker code focused on authorization and coordination.
+
+## Keep the problem from coming back
+
+The fix to prefer is direct-to-storage uploads with presigned URLs. It is the least fragile approach because the file bytes never traverse the Worker request path, so the platform `413` cannot block them.
+
+Use client-side chunking only when resumable transfer or multipart assembly is required. Use early `Content-Length` validation to enforce smaller application limits and return a predictable error before parsing. Do not rely on buffering or streaming inside the Worker to accept uploads beyond the platform limit, because the request never reaches your code with the full body once that limit is exceeded.
