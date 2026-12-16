@@ -2,19 +2,6 @@
     "generatedAt": "2026-12-14T08:47:44.390Z",
     "ideas": [
         {
-            "cell": "cloudflare-workers-request-size::cloudflare-workers::oversized-upload",
-            "title": "Cloudflare Workers Reject Large Uploads with `413 Request Entity Too Large` Before Your Code Runs",
-            "description": "Describe the request-size limit in Workers and how to handle oversized uploads with direct-to-storage flows or chunking.",
-            "tags": [
-                "cloudflare-workers",
-                "upload",
-                "http",
-                "limits"
-            ],
-            "angle": "Open with the 413 response and state that the Worker never receives the full body once the platform limit is exceeded. Explain the edge/runtime constraint, where the body size is enforced, and why buffering the request in code cannot fix it. Show practical alternatives: presigned uploads to R2 or S3, client-side chunking, and early validation of content length.",
-            "slug": "cloudflare-workers-reject-large-uploads-with-413-request-entity-too-large-before-your-code-runs"
-        },
-        {
             "cell": "nextjs-hydration-form-control::nextjs::controlled-input-mismatch",
             "title": "Next.js Hydration Mismatch: `A component is changing an uncontrolled input to be controlled` in a Form",
             "description": "Explain why an input changes control mode between server and client and how to keep the rendered props stable.",
@@ -109,18 +96,18 @@
     ],
     "drafted": [
         {
-            "cell": "deno-permission-read::deno::file-access-denied",
-            "title": "Deno Denies `Deno.readTextFile()` with `NotCapable: Requires read access to \"config.json\"`",
-            "description": "Show how Deno permissions gate file reads and how to grant the narrowest safe access for local tools and scripts.",
+            "cell": "cloudflare-workers-request-size::cloudflare-workers::oversized-upload",
+            "title": "Cloudflare Workers Reject Large Uploads with `413 Request Entity Too Large` Before Your Code Runs",
+            "description": "Describe the request-size limit in Workers and how to handle oversized uploads with direct-to-storage flows or chunking.",
             "tags": [
-                "deno",
-                "permissions",
-                "filesystem",
-                "runtime"
+                "cloudflare-workers",
+                "upload",
+                "http",
+                "limits"
             ],
-            "angle": "Start with the literal `NotCapable` error and name the denied path. Explain Deno's permission model, why bare file access is blocked by default, and how `--allow-read=config.json`, `deno.json` task permissions, or `--allow-read` change the runtime behavior. Cover relative paths, cwd differences, and how to verify the script needs only the minimum permission set.",
-            "slug": "deno-denies-deno-readtextfile-with-notcapable-requires-read-access-to-config-json",
-            "draftedAt": "2026-12-15T15:52:58.632Z"
+            "angle": "Open with the 413 response and state that the Worker never receives the full body once the platform limit is exceeded. Explain the edge/runtime constraint, where the body size is enforced, and why buffering the request in code cannot fix it. Show practical alternatives: presigned uploads to R2 or S3, client-side chunking, and early validation of content length.",
+            "slug": "cloudflare-workers-reject-large-uploads-with-413-request-entity-too-large-before-your-code-runs",
+            "draftedAt": "2026-12-16T09:40:20.103Z"
         }
     ]
 }
