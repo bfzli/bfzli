@@ -1,0 +1,426 @@
+---
+title: "Next.js Hydration Mismatch: `A component is changing an uncontrolled input to be controlled` in a Form"
+description: "Explain why an input changes control mode between server and client and how to keep the rendered props stable."
+tags: ["nextjs", "react", "hydration", "forms"]
+date: Dec 17, 2026
+cell: "nextjs-hydration-form-control::nextjs::controlled-input-mismatch"
+---
+
+An `<input>` in a Next.js form breaks during hydration when the server-rendered element starts uncontrolled and the first client render makes it controlled. React prints: `A component is changing an uncontrolled input to be controlled`. The warning usually points at an `<input>` whose props change from `defaultValue` to `value`, or from `undefined` to a string.
+
+## What the warning means
+
+React treats form inputs as either controlled or uncontrolled.
+
+A controlled input gets its displayed value from React state through the `value` prop. An uncontrolled input lets the browser manage its own current value, usually with `defaultValue` for initial content.
+
+The warning appears when one render path creates an uncontrolled input and a later render path gives it a controlled `value`, or the reverse. React checks this because the DOM state and React state can diverge if the ownership model changes after mount.
+
+In a Next.js app, this often happens because the server-rendered HTML and the first client render do not agree on the input props. That disagreement can be caused by async data, route parameters, or a state value that starts as `undefined` and later becomes a string.
+
+A typical warning looks like this:
+
+```text
+Warning: A component is changing an uncontrolled input to be controlled. This is likely caused by the value changing from undefined to a defined value, which should not happen.
+```
+
+The warning usually involves an input like this:
+
+```tsx
+<input value={form.name} onChange={...} />
+```
+
+when `form.name` is initially `undefined`, or this:
+
+```tsx
+<input defaultValue={record.name} />
+```
+
+on the server, followed by:
+
+```tsx
+<input value={clientName} />
+```
+
+on the client.
+
+## Why hydration makes this visible
+
+Next.js renders the initial HTML on the server, then React hydrates that HTML in the browser. During hydration, React expects the first client render to match the server markup closely enough to attach event handlers without replacing the DOM.
+
+For form elements, the important part is not only the HTML string, but also the initial controlledness decision.
+
+If the server render produces:
+
+```tsx
+<input defaultValue="Ada" />
+```
+
+the DOM node is initially uncontrolled.
+
+If the first client render produces:
+
+```tsx
+<input value="Ada" onChange={handleChange} />
+```
+
+React sees a controlled input during hydration. The DOM node that already exists in the page was not created with that contract. The same issue happens if the server or first client render uses `value={undefined}` and a later render uses `value="Ada"`.
+
+The key rule is simple: the server-rendered markup and the first client render must agree on whether the input is controlled, and they must agree on the initial visible value.
+
+## The two most common causes
+
+The first cause is `undefined` state.
+
+```tsx
+'use client';
+
+import { useState } from 'react';
+
+export function ProfileForm() {
+  const [name, setName] = useState<string | undefined>(undefined);
+
+  return (
+    <input
+      value={name}
+      onChange={(e) => setName(e.target.value)}
+    />
+  );
+}
+```
+
+This input is uncontrolled on the first render because `value` is `undefined`. Once `setName` runs, it becomes controlled. React warns.
+
+The second cause is switching from `defaultValue` to `value`.
+
+```tsx
+'use client';
+
+import { useEffect, useState } from 'react';
+
+export function EditForm({ initialName }: { initialName?: string }) {
+  const [name, setName] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    setName(initialName);
+  }, [initialName]);
+
+  if (name === undefined) {
+    return <input defaultValue={initialName} />;
+  }
+
+  return <input value={name} onChange={(e) => setName(e.target.value)} />;
+}
+```
+
+This component renders two different ownership models for the same element. The input starts uncontrolled, then becomes controlled after state updates.
+
+## Keep the input controlled from the first render
+
+If the field is meant to be editable, give it a stable string value from the start. Use an empty string instead of `undefined` or `null`.
+
+```tsx
+'use client';
+
+import { useState } from 'react';
+
+export function ProfileForm() {
+  const [name, setName] = useState('');
+
+  return (
+    <input
+      value={name}
+      onChange={(e) => setName(e.target.value)}
+      name="name"
+      autoComplete="name"
+    />
+  );
+}
+```
+
+If the input comes from props, normalize the value before passing it into `value`.
+
+```tsx
+type Props = {
+  initialName?: string | null;
+};
+
+export function NameField({ initialName }: Props) {
+  const [name, setName] = useState(initialName ?? '');
+
+  return (
+    <input
+      value={name}
+      onChange={(e) => setName(e.target.value)}
+    />
+  );
+}
+```
+
+This keeps the input controlled on the server render and on the first client render. The browser gets a stable `value` attribute, and React keeps ownership of the input throughout its lifetime.
+
+## Avoid conditional `value` props
+
+A common pattern is to only pass `value` after data arrives.
+
+```tsx
+<input
+  value={loaded ? name : undefined}
+  onChange={(e) => setName(e.target.value)}
+/>
+```
+
+This is a control-mode switch. `undefined` means no controlled value prop. A string means controlled. The same warning appears if the condition is reversed later.
+
+Use a fallback string instead.
+
+```tsx
+<input
+  value={name ?? ''}
+  onChange={(e) => setName(e.target.value)}
+/>
+```
+
+If the field should be disabled until data loads, disable it instead of dropping `value`.
+
+```tsx
+<input
+  value={name}
+  onChange={(e) => setName(e.target.value)}
+  disabled={!loaded}
+/>
+```
+
+That preserves the controlled contract while keeping the field inert until data is ready.
+
+## Use `defaultValue` only for truly uncontrolled fields
+
+`defaultValue` is appropriate when the browser should own the current value and React only needs the initial seed.
+
+```tsx
+export function SearchBox() {
+  return <input type="search" defaultValue="initial query" />;
+}
+```
+
+That works if the value never needs to come from React state after mount. It is not a good fit for a form field that will later submit state, validate live input, or re-render with updated data.
+
+If you need to read the value later, use a ref or convert the input to a controlled component. Do not start with `defaultValue` and later add `value`.
+
+## Separate read-only display from editable input
+
+A field that is sometimes display-only and sometimes editable should not reuse one `<input>` with changing ownership rules.
+
+Use a read-only field when editing is not allowed.
+
+```tsx
+type Props = {
+  name: string;
+  editable: boolean;
+  onChange: (value: string) => void;
+};
+
+export function NameField({ name, editable, onChange }: Props) {
+  if (!editable) {
+    return <input value={name} readOnly />;
+  }
+
+  return (
+    <input
+      value={name}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+```
+
+If the field is purely display-only, use text instead of an input.
+
+```tsx
+export function NameDisplay({ name }: { name: string }) {
+  return <span>{name}</span>;
+}
+```
+
+That avoids mixing display state with form state. A read-only input still uses `value`, so it stays controlled. A `span` avoids form semantics entirely.
+
+## Handle async form defaults before rendering the field
+
+Async data is a frequent source of mismatched control state. The problem appears when a form initializes before data arrives.
+
+For example, this server component fetches a record and passes it to a client form:
+
+```tsx
+// app/users/[id]/page.tsx
+import { UserForm } from './user-form';
+
+async function getUser(id: string) {
+  const res = await fetch(`https://example.com/api/users/${id}`, {
+    cache: 'no-store',
+  });
+  return res.json() as Promise<{ name: string | null }>;
+}
+
+export default async function Page({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  const user = await getUser(id);
+
+  return <UserForm initialName={user.name ?? ''} />;
+}
+```
+
+And the client component:
+
+```tsx
+'use client';
+
+import { useState } from 'react';
+
+export function UserForm({ initialName }: { initialName: string }) {
+  const [name, setName] = useState(initialName);
+
+  return (
+    <input
+      value={name}
+      onChange={(e) => setName(e.target.value)}
+    />
+  );
+}
+```
+
+This is stable because `initialName` is always a string. There is no intermediate `undefined` state.
+
+If the data is fetched on the client, gate rendering until the value is ready, or initialize with a string fallback.
+
+```tsx
+'use client';
+
+import { useEffect, useState } from 'react';
+
+export function ClientLoadedForm() {
+  const [name, setName] = useState('');
+
+  useEffect(() => {
+    async function load() {
+      const res = await fetch('/api/profile');
+      const data = (await res.json()) as { name?: string };
+      setName(data.name ?? '');
+    }
+
+    void load();
+  }, []);
+
+  return (
+    <input
+      value={name}
+      onChange={(e) => setName(e.target.value)}
+    />
+  );
+}
+```
+
+The important part is that the input renders with `value=""` before data arrives, not with `undefined`.
+
+## Watch route-driven state
+
+Route parameters and search parameters can create the same issue when they are used directly in form state.
+
+A route param may be missing on the first render path, or the component may re-render when navigation changes the query string. If the form state is derived from `useSearchParams`, `useParams`, or a parent prop that changes after mount, normalize the derived value.
+
+```tsx
+'use client';
+
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+
+export function FilterForm() {
+  const searchParams = useSearchParams();
+  const initial = searchParams.get('q') ?? '';
+  const [query, setQuery] = useState(initial);
+
+  useEffect(() => {
+    setQuery(searchParams.get('q') ?? '');
+  }, [searchParams]);
+
+  return (
+    <input
+      value={query}
+      onChange={(e) => setQuery(e.target.value)}
+    />
+  );
+}
+```
+
+If the route drives the field value, keep the initial value a string. If route changes should not overwrite user edits, do not mirror the route directly into input state after mount. Derive the initial value once, then let the input own its local state.
+
+A safer pattern is to keep route state and form state separate.
+
+```tsx
+'use client';
+
+import { useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+
+export function FilterForm() {
+  const searchParams = useSearchParams();
+  const initialQuery = useMemo(
+    () => searchParams.get('q') ?? '',
+    [searchParams]
+  );
+
+  const [query, setQuery] = useState(initialQuery);
+
+  return (
+    <input
+      value={query}
+      onChange={(e) => setQuery(e.target.value)}
+    />
+  );
+}
+```
+
+If the route should fully control the field, treat the input as read-only state derived from navigation and update the URL on change, rather than keeping a second source of truth in local state.
+
+## Check form libraries and schema defaults
+
+Form libraries can hide this warning behind their own abstractions, but the same rule still applies. A field registered through a form library must still start with a defined value if it is controlled.
+
+With `react-hook-form`, initialize `defaultValues` with strings for text fields.
+
+```tsx
+'use client';
+
+import { useForm } from 'react-hook-form';
+
+type FormValues = {
+  name: string;
+};
+
+export function ProfileForm() {
+  const { register } = useForm<FormValues>({
+    defaultValues: {
+      name: '',
+    },
+  });
+
+  return <input {...register('name')} />;
+}
+```
+
+If `defaultValues.name` is omitted, the input may start as uncontrolled and later become controlled when the library sets a value. The same applies to schema-driven forms: the default for a text field should be `''`, not `undefined`.
+
+## Practical checks
+
+When this warning appears, inspect the exact input element in the stack trace and check three things:
+
+1. The first render value is a string, not `undefined` or `null`.
+2. The same component does not switch between `defaultValue` and `value`.
+3. Async data and route params are normalized before they reach the input.
+
+A quick grep for `value={foo || undefined}`, `value={condition ? x : undefined}`, and `defaultValue` in editable forms usually finds the source. For Next.js forms, the safest pattern is to render a controlled input from the start with `value={state ?? ''}`, then update that state from data-loading code or navigation state without changing the ownership model.
+
+Prefer the controlled-input fix with stable string initialization. It matches server and client renders, avoids hydration warnings, and prevents later flips between uncontrolled and controlled mode.
