@@ -2,19 +2,6 @@
     "generatedAt": "2026-12-14T08:47:44.390Z",
     "ideas": [
         {
-            "cell": "nextjs-hydration-form-control::nextjs::controlled-input-mismatch",
-            "title": "Next.js Hydration Mismatch: `A component is changing an uncontrolled input to be controlled` in a Form",
-            "description": "Explain why an input changes control mode between server and client and how to keep the rendered props stable.",
-            "tags": [
-                "nextjs",
-                "react",
-                "hydration",
-                "forms"
-            ],
-            "angle": "Open with the exact React warning and identify the input element that flips from `defaultValue` to `value` or from `undefined` to a string. Explain how server-rendered markup and the first client render must agree, then show how to initialize state consistently, avoid conditional `value` props, and separate read-only from editable fields. Include what to check in async form defaults and route-driven state.",
-            "slug": "next-js-hydration-mismatch-a-component-is-changing-an-uncontrolled-input-to-be-controlled-in-a-form"
-        },
-        {
             "cell": "bun-workspace-binary::bun::local-script-command",
             "title": "Bun Workspaces Cannot Run a Package Script Because `bun run` Resolves the Wrong Workspace Binary",
             "description": "Show how Bun picks workspace executables and how to make package-local scripts resolve the intended command.",
@@ -96,18 +83,18 @@
     ],
     "drafted": [
         {
-            "cell": "cloudflare-workers-request-size::cloudflare-workers::oversized-upload",
-            "title": "Cloudflare Workers Reject Large Uploads with `413 Request Entity Too Large` Before Your Code Runs",
-            "description": "Describe the request-size limit in Workers and how to handle oversized uploads with direct-to-storage flows or chunking.",
+            "cell": "nextjs-hydration-form-control::nextjs::controlled-input-mismatch",
+            "title": "Next.js Hydration Mismatch: `A component is changing an uncontrolled input to be controlled` in a Form",
+            "description": "Explain why an input changes control mode between server and client and how to keep the rendered props stable.",
             "tags": [
-                "cloudflare-workers",
-                "upload",
-                "http",
-                "limits"
+                "nextjs",
+                "react",
+                "hydration",
+                "forms"
             ],
-            "angle": "Open with the 413 response and state that the Worker never receives the full body once the platform limit is exceeded. Explain the edge/runtime constraint, where the body size is enforced, and why buffering the request in code cannot fix it. Show practical alternatives: presigned uploads to R2 or S3, client-side chunking, and early validation of content length.",
-            "slug": "cloudflare-workers-reject-large-uploads-with-413-request-entity-too-large-before-your-code-runs",
-            "draftedAt": "2026-12-16T09:40:20.103Z"
+            "angle": "Open with the exact React warning and identify the input element that flips from `defaultValue` to `value` or from `undefined` to a string. Explain how server-rendered markup and the first client render must agree, then show how to initialize state consistently, avoid conditional `value` props, and separate read-only from editable fields. Include what to check in async form defaults and route-driven state.",
+            "slug": "next-js-hydration-mismatch-a-component-is-changing-an-uncontrolled-input-to-be-controlled-in-a-form",
+            "draftedAt": "2026-12-17T01:59:41.069Z"
         }
     ]
 }
