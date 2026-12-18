@@ -2,19 +2,6 @@
     "generatedAt": "2026-12-14T08:47:44.390Z",
     "ideas": [
         {
-            "cell": "bun-workspace-binary::bun::local-script-command",
-            "title": "Bun Workspaces Cannot Run a Package Script Because `bun run` Resolves the Wrong Workspace Binary",
-            "description": "Show how Bun picks workspace executables and how to make package-local scripts resolve the intended command.",
-            "tags": [
-                "bun",
-                "workspaces",
-                "package-json",
-                "cli"
-            ],
-            "angle": "Open with the exact command failure or wrong executable resolution and identify the workspace layout that triggers it. Explain how Bun resolves `package.json` scripts, `bin` entries, and local workspace dependencies, then show how to pin the script to the package root or invoke the binary through the correct workspace context. Cover `bun run --cwd`, workspace filtering, and when a direct path is safer than name-based resolution.",
-            "slug": "bun-workspaces-cannot-run-a-package-script-because-bun-run-resolves-the-wrong-workspace-binary"
-        },
-        {
             "cell": "node-commonjs-json-import::node::json-module-esm",
             "title": "Node Refuses `require('./config.json')` in an ES Module Package with `ERR_REQUIRE_ESM`",
             "description": "Explain why JSON and package type settings change module loading and how to import config safely in Node.",
@@ -83,18 +70,18 @@
     ],
     "drafted": [
         {
-            "cell": "nextjs-hydration-form-control::nextjs::controlled-input-mismatch",
-            "title": "Next.js Hydration Mismatch: `A component is changing an uncontrolled input to be controlled` in a Form",
-            "description": "Explain why an input changes control mode between server and client and how to keep the rendered props stable.",
+            "cell": "bun-workspace-binary::bun::local-script-command",
+            "title": "Bun Workspaces Cannot Run a Package Script Because `bun run` Resolves the Wrong Workspace Binary",
+            "description": "Show how Bun picks workspace executables and how to make package-local scripts resolve the intended command.",
             "tags": [
-                "nextjs",
-                "react",
-                "hydration",
-                "forms"
+                "bun",
+                "workspaces",
+                "package-json",
+                "cli"
             ],
-            "angle": "Open with the exact React warning and identify the input element that flips from `defaultValue` to `value` or from `undefined` to a string. Explain how server-rendered markup and the first client render must agree, then show how to initialize state consistently, avoid conditional `value` props, and separate read-only from editable fields. Include what to check in async form defaults and route-driven state.",
-            "slug": "next-js-hydration-mismatch-a-component-is-changing-an-uncontrolled-input-to-be-controlled-in-a-form",
-            "draftedAt": "2026-12-17T01:59:41.069Z"
+            "angle": "Open with the exact command failure or wrong executable resolution and identify the workspace layout that triggers it. Explain how Bun resolves `package.json` scripts, `bin` entries, and local workspace dependencies, then show how to pin the script to the package root or invoke the binary through the correct workspace context. Cover `bun run --cwd`, workspace filtering, and when a direct path is safer than name-based resolution.",
+            "slug": "bun-workspaces-cannot-run-a-package-script-because-bun-run-resolves-the-wrong-workspace-binary",
+            "draftedAt": "2026-12-18T01:07:22.717Z"
         }
     ]
 }
