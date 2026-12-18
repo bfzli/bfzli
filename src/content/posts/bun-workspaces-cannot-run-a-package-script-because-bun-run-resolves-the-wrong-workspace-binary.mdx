@@ -1,0 +1,375 @@
+---
+title: "Bun Workspaces Cannot Run a Package Script Because `bun run` Resolves the Wrong Workspace Binary"
+description: "Show how Bun picks workspace executables and how to make package-local scripts resolve the intended command."
+tags: ["bun", "workspaces", "package-json", "cli"]
+date: Dec 18, 2026
+cell: "bun-workspace-binary::bun::local-script-command"
+---
+
+`bun run build` from `packages/web` fails with `error: Script "build" not found` even though `packages/web/package.json` defines `build`, because Bun resolves the script from the workspace root when the command is launched in the wrong package context.
+
+## Workspace layout that triggers the failure
+
+The failure appears in a monorepo where multiple workspace packages expose similarly named scripts or binaries, and the command is launched from a directory that is not the package root Bun should use.
+
+A minimal layout looks like this:
+
+```text
+repo/
+  package.json
+  packages/
+    web/
+      package.json
+      src/index.ts
+    tooling/
+      package.json
+      node_modules/.bin/
+```
+
+A root `package.json` using Bun workspaces:
+
+```json
+{
+  "name": "repo",
+  "private": true,
+  "workspaces": ["packages/*"]
+}
+```
+
+A package-local `package.json`:
+
+```json
+{
+  "name": "@repo/web",
+  "scripts": {
+    "build": "bunx vite build",
+    "dev": "bunx vite"
+  },
+  "devDependencies": {
+    "vite": "5.4.8"
+  }
+}
+```
+
+A second package can contribute the same tool name through its own dependencies or binaries. When Bun is invoked from the monorepo root, `bun run build` targets the root package by default. When the root has no `build` script, Bun reports:
+
+```text
+error: Script "build" not found
+```
+
+If the root does define a script that delegates to a workspace tool, Bun can resolve a different binary than the one expected by the package-local script. That is the other failure mode this layout creates.
+
+## How Bun resolves scripts and binaries
+
+`bun run` has two separate resolution steps:
+
+1. Find the `package.json` whose scripts are in scope.
+2. Resolve any command names inside the script body using the current workspace and `node_modules/.bin` lookup rules.
+
+The first step is about package context. The second step is about executable resolution.
+
+### Script resolution
+
+When you run `bun run build`, Bun looks for `scripts.build` in the current package context. In a workspace repository, the context depends on the current directory and the `--cwd` flag.
+
+If you are in the repo root, Bun reads the root `package.json`. If you are in `packages/web`, Bun reads `packages/web/package.json`, unless `--cwd` points elsewhere.
+
+That is why a command can fail with `Script "build" not found` even when the package you meant to target does define `build`. Bun is not looking at that package’s manifest.
+
+### Binary resolution inside scripts
+
+Inside a script like this:
+
+```json
+{
+  "scripts": {
+    "build": "vite build"
+  }
+}
+```
+
+Bun resolves `vite` by searching for an executable in the active package environment. That includes:
+
+- the package’s local `node_modules/.bin`
+- workspace-linked dependencies
+- hoisted binaries visible from the current package root
+- binaries available through `bunx` if explicitly requested
+
+If multiple workspace packages expose a binary with the same name, the nearest package context wins. That means a script in `packages/web` can accidentally run the binary installed for `packages/tooling` if the command is launched from the wrong directory and the lookup chain reaches a different package’s dependency tree first.
+
+This is the central mechanism behind the “wrong workspace binary” problem. The script name is correct, but the binary name resolves against the wrong workspace.
+
+## Why workspace-local dependencies make it easy to hit
+
+Bun workspaces link package dependencies locally, which is useful for internal packages and shared tooling. It also means the same binary name can exist in several places at once.
+
+A typical example:
+
+```json
+{
+  "name": "@repo/web",
+  "devDependencies": {
+    "vite": "5.4.8",
+    "@repo/shared-config": "workspace:*"
+  }
+}
+```
+
+```json
+{
+  "name": "@repo/tooling",
+  "devDependencies": {
+    "vite": "4.5.3"
+  }
+}
+```
+
+If `@repo/tooling` and `@repo/web` both depend on `vite`, then a name-based command such as `vite build` depends on where Bun is resolving from. The workspace package that owns the script should be the lookup root, otherwise Bun may choose the wrong `vite` executable version.
+
+That matters when the versions are incompatible. A script written for Vite 5 may fail if Bun resolves Vite 4, or vice versa, because CLI flags and default behavior can differ across versions.
+
+## Pinning the script to the package root
+
+The most direct fix is to run the script from the package directory that owns it.
+
+### Use `bun run --cwd`
+
+If the script belongs to `packages/web`, invoke it with `--cwd`:
+
+```sh
+bun run --cwd ./packages/web build
+```
+
+This tells Bun to load `packages/web/package.json` as the active package context. The `build` script is then resolved from that package, and any executable names inside the script are resolved relative to that package’s dependencies.
+
+This is the preferred fix when the script name is correct and the only issue is that the command is launched from the wrong directory.
+
+### Use `cd` only when you need shell semantics
+
+The equivalent shell form is:
+
+```sh
+cd packages/web && bun run build
+```
+
+This works, but `--cwd` is more explicit and less sensitive to shell differences or surrounding command composition. In automation, `bun run --cwd` is generally easier to read and safer to compose.
+
+## Invoking the binary through the correct workspace context
+
+Sometimes the package script is not the place where the ambiguity happens. The issue is the command inside the script body.
+
+### Prefer package-local script execution
+
+Use the package script when the binary should be resolved from that package:
+
+```json
+{
+  "scripts": {
+    "build": "vite build"
+  }
+}
+```
+
+Then run:
+
+```sh
+bun run --cwd ./packages/web build
+```
+
+That keeps the executable lookup tied to `packages/web`.
+
+### Use `bunx` only when the package context does not matter
+
+If you write:
+
+```json
+{
+  "scripts": {
+    "build": "bunx vite build"
+  }
+}
+```
+
+`bunx` fetches or executes the requested package binary more directly, but it can also reduce the usefulness of workspace-local version pinning. It is a valid tool when you want the command to resolve from the package registry behavior rather than from the current workspace’s dependency tree.
+
+For workspace packages that must use a specific local version, direct script execution is usually better than `bunx`.
+
+## Workspaces, filtering, and targeted execution
+
+When multiple packages each have a `build` script, you may want to run only one package’s script or a subset of them.
+
+Bun supports workspace-aware execution through filters. The exact option set varies by Bun release, but the common pattern is to target the workspace package explicitly rather than relying on the current directory.
+
+A practical pattern is to run scripts from the package root:
+
+```sh
+bun run --cwd ./packages/web build
+```
+
+If you need to run a command across packages, use the workspace toolchain intentionally instead of a plain root-level `bun run`. The root command is for root scripts, not for inferring which package you meant.
+
+When a workspace script is repeated across packages, explicit targeting avoids accidental resolution against another package’s binaries.
+
+## When a direct path is safer than name-based resolution
+
+Name-based binary resolution is convenient, but it has failure modes when the same executable name exists in more than one workspace package.
+
+A direct path avoids lookup ambiguity.
+
+### Example: local CLI entrypoint
+
+If your package publishes or owns a CLI entrypoint, invoke it with an explicit path:
+
+```json
+{
+  "scripts": {
+    "lint": "node ./scripts/lint.ts"
+  }
+}
+```
+
+Or, if the binary is in the package itself:
+
+```json
+{
+  "scripts": {
+    "build": "./node_modules/.bin/vite build"
+  }
+}
+```
+
+That last form is more brittle across package managers and installation layouts, so it is best used only when a fully resolved path is required for consistency. The safer version is to run the package script from the correct package root and let Bun resolve the local binary there.
+
+For project-owned scripts, an even clearer pattern is to use a direct `node` or `bun` invocation against a source file:
+
+```json
+{
+  "scripts": {
+    "codegen": "bun ./scripts/codegen.ts"
+  }
+}
+```
+
+This avoids ambiguous `bin` lookup entirely.
+
+## How `bin` entries interact with workspaces
+
+A package can export executables through its `bin` field:
+
+```json
+{
+  "name": "@repo/cli",
+  "bin": {
+    "repo-cli": "./dist/cli.js"
+  }
+}
+```
+
+When another workspace package depends on `@repo/cli`, Bun links `repo-cli` into the active package’s executable path. If several workspace packages expose `repo-cli`, the one visible in the current package context wins.
+
+That means `repo-cli` can resolve differently depending on where `bun run` is launched from:
+
+- from `packages/web`, the local `@repo/cli` dependency is used
+- from the repo root, a root dependency or another linked workspace package may be used
+- from a package with no direct dependency, Bun may fall back to a different visible binary or fail entirely
+
+This is why `bin` names should be treated as package-context-dependent, not globally unique.
+
+## A reproducible example
+
+Consider this repository:
+
+```text
+repo/
+  package.json
+  packages/
+    web/
+      package.json
+    tooling/
+      package.json
+```
+
+`packages/web/package.json`:
+
+```json
+{
+  "name": "@repo/web",
+  "scripts": {
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "vite": "5.4.8"
+  }
+}
+```
+
+`packages/tooling/package.json`:
+
+```json
+{
+  "name": "@repo/tooling",
+  "devDependencies": {
+    "vite": "4.5.3"
+  }
+}
+```
+
+If you run from the root:
+
+```sh
+bun run build
+```
+
+Bun checks the root `package.json`, not `packages/web/package.json`.
+
+If you run from the workspace package:
+
+```sh
+bun run --cwd ./packages/web build
+```
+
+Bun loads the `@repo/web` manifest and resolves `vite` from `packages/web`’s dependency tree.
+
+If you want to verify which package is active, inspect the current working directory and the manifest Bun is reading. The bug is usually not in the script body. It is in the package context.
+
+## Practical debugging steps
+
+Start by checking the active directory and the intended manifest.
+
+```sh
+pwd
+cat ./package.json
+cat ./packages/web/package.json
+```
+
+Then confirm the script exists in the target package.
+
+```sh
+bun run --cwd ./packages/web
+```
+
+If Bun lists the `build` script there, the problem is not script absence.
+
+Next, check for duplicate binary names across workspaces.
+
+```sh
+bun pm ls vite
+```
+
+If multiple workspace packages depend on different versions of the same binary, the command body is sensitive to package context.
+
+Then run the package script explicitly:
+
+```sh
+bun run --cwd ./packages/web build
+```
+
+If that works, the fix is to make the caller target the package root instead of the monorepo root.
+
+## Preferred fixes and when to use them
+
+Use `bun run --cwd ./packages/web build` when the package script is correct and the failure is caused by running from the wrong directory. This keeps Bun’s script and binary resolution anchored to the intended workspace.
+
+Use a direct path or package-owned source entrypoint when the binary name is ambiguous across packages or when name-based resolution has already produced inconsistent results. That is the safer choice for internal tooling with overlapping executable names.
+
+Avoid relying on the repository root to infer package-local scripts. In a Bun workspace, script lookup and executable lookup are both context-sensitive. If the package root is not explicit, Bun can resolve the wrong manifest or the wrong `bin` target. The reliable pattern is to target the package with `--cwd`, then let that package resolve its own dependencies and scripts.
