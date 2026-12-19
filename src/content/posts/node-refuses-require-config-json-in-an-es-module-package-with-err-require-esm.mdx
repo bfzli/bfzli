@@ -1,0 +1,362 @@
+---
+title: "Node Refuses `require('./config.json')` in an ES Module Package with `ERR_REQUIRE_ESM`"
+description: "Explain why JSON and package type settings change module loading and how to import config safely in Node."
+tags: ["node", "esm", "commonjs", "json", "modules"]
+date: Dec 19, 2026
+cell: "node-commonjs-json-import::node::json-module-esm"
+---
+
+`require('./config.json')` breaks inside an ES module package with `ERR_REQUIRE_ESM`: `Error [ERR_REQUIRE_ESM]: require() of ES Module not supported`.
+
+The failure usually appears when the surrounding package is marked with `package.json` `type: "module"`, while the code path still uses CommonJS `require()`. The target can be a JSON file, a `.js` helper, or a generated/transpiled file that looks CommonJS-like, but Node decides module format from the package boundary first.
+
+## What the error means
+
+`ERR_REQUIRE_ESM` means Node refused to load a file through CommonJS `require()` because the target was classified as an ES module.
+
+That classification is not based only on the filename contents. It is based on:
+
+- the file extension, such as `.mjs`, `.cjs`, `.js`, or `.json`
+- the nearest `package.json` with `type`
+- package boundary resolution rules
+
+In a package with `type: "module"`, `.js` files are treated as ES modules. In a package with `type: "commonjs"`, `.js` files are treated as CommonJS. `.cjs` is always CommonJS, `.mjs` is always ES module, and `.json` has its own loader rules.
+
+A `require()` call can fail even when the imported path appears to be harmless, because the path may resolve into an ES module boundary or into a file whose format no longer matches the loader that is trying to read it.
+
+## The file type combination that triggers it
+
+A minimal setup that produces the error looks like this:
+
+`package.json`:
+
+```json
+{
+  "name": "esm-config-example",
+  "private": true,
+  "type": "module"
+}
+```
+
+`src/index.js`:
+
+```js
+const config = require('./config.json');
+
+console.log(config);
+```
+
+`src/config.json`:
+
+```json
+{
+  "port": 3000
+}
+```
+
+Run it with Node:
+
+```bash
+node src/index.js
+```
+
+Depending on the exact Node version and how the path resolves, one of two problems appears:
+
+- `ReferenceError: require is not defined in ES module scope` when the file itself is parsed as ESM
+- `Error [ERR_REQUIRE_ESM]: require() of ES Module not supported` when `require()` reaches a target Node classifies as ESM
+
+The important point is that `type: "module"` changes the interpretation of `.js` files in that package scope. If the importing file is `.js`, Node no longer treats it as CommonJS unless a nested package boundary says otherwise. That changes whether `require()` exists at all.
+
+## How Node decides module format
+
+Node uses package boundaries to determine the module system for each file.
+
+### `package.json` `type`
+
+The nearest `package.json` with a `type` field controls `.js` resolution in that package scope:
+
+- `type: "module"` means `.js` files are ES modules
+- `type: "commonjs"` means `.js` files are CommonJS
+- if `type` is absent, `.js` defaults to CommonJS
+
+This rule is local to the package boundary. A nested folder with its own `package.json` can override the surrounding package.
+
+### Extension-based overrides
+
+These are the fixed rules:
+
+- `.mjs` is ESM
+- `.cjs` is CommonJS
+- `.json` is JSON
+- `.js` follows `type`
+
+That means a path ending in `.json` is not enough to guarantee success with `require()` if the surrounding code has already moved into ESM and the load is happening through an ESM-only code path.
+
+### Why a plain-looking target can still fail
+
+The target path might resolve to something that does not match the caller’s loader expectations:
+
+- a `.js` helper emitted by a build step in a `type: "module"` package
+- a file exported by a dependency package as ESM only
+- a JSON file loaded through code that is itself no longer CommonJS
+- a helper that `require()` reaches through package exports or conditional exports
+
+The path text alone is not the full story. Node resolves the package boundary first, then applies the loader rules to the final target.
+
+## Why `require('./config.json')` is special in ESM code
+
+In pure CommonJS, `require('./config.json')` is valid and synchronous. Node parses the JSON and returns the object.
+
+In ESM, `require()` is not available by default. The ESM loader expects `import` syntax, and JSON imports use an explicit assertion in supported Node versions.
+
+For example, in Node 20 and newer, this is the supported ESM form:
+
+```ts
+import config from './config.json' with { type: 'json' };
+
+console.log(config.port);
+```
+
+In older Node versions that still use import assertions syntax, the form is:
+
+```ts
+import config from './config.json' assert { type: 'json' };
+
+console.log(config.port);
+```
+
+The key difference is that JSON import is no longer implicit in ESM. The loader needs an explicit signal that the resource is JSON.
+
+## Fix 1: Use ESM JSON import with an assertion
+
+If the file is already ESM, the cleanest fix is to load JSON as JSON.
+
+```ts
+import config from './config.json' with { type: 'json' };
+
+export function getPort(): number {
+  return config.port;
+}
+```
+
+For Node versions using the older syntax:
+
+```ts
+import config from './config.json' assert { type: 'json' };
+
+export function getPort(): number {
+  return config.port;
+}
+```
+
+### Why this works
+
+The import assertion tells Node’s ESM loader to hand the file to the JSON loader. Without it, Node treats the specifier as a module import and the load fails.
+
+### Constraints
+
+- It must run in an ESM file.
+- The Node version must support JSON module imports.
+- The file path must end in `.json` unless a loader transforms it.
+
+If the project uses TypeScript, the compiler settings need to preserve the syntax or transpile it correctly. Recent TypeScript versions handle `resolveJsonModule` and `moduleResolution` settings more smoothly than older configurations.
+
+Example `tsconfig.json`:
+
+```json
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "resolveJsonModule": true,
+    "esModuleInterop": true
+  }
+}
+```
+
+## Fix 2: Use `createRequire()` inside ESM
+
+If the codebase is ESM but you need a CommonJS-style `require()` for JSON or legacy dependencies, use `createRequire()` from Node’s `module` package.
+
+```ts
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const config = require('./config.json');
+
+console.log(config.port);
+```
+
+### Why this works
+
+`createRequire(import.meta.url)` creates a CommonJS `require()` function that is anchored to the current ESM file’s URL. That lets Node resolve JSON and CommonJS dependencies using CommonJS rules, even though the surrounding file is ESM.
+
+This is the most direct compatibility bridge when:
+
+- the package is ESM
+- a dependency still needs `require()`
+- JSON loading should remain synchronous
+
+### When to prefer it
+
+Use `createRequire()` when you need CommonJS resolution semantics in a file that must stay ESM. This is useful for:
+
+- loading config files synchronously
+- consuming older CommonJS-only libraries
+- keeping an existing `require()`-heavy initialization path while migrating a package to ESM
+
+## Fix 3: Rename CommonJS files to `.cjs`
+
+If the file itself is meant to be CommonJS, rename it to `.cjs`.
+
+`src/index.cjs`:
+
+```js
+const config = require('./config.json');
+
+console.log(config.port);
+```
+
+Run:
+
+```bash
+node src/index.cjs
+```
+
+### Why this works
+
+`.cjs` overrides the surrounding `type: "module"` setting. Node always treats `.cjs` as CommonJS, so `require()` works normally.
+
+### Use this when
+
+- only one or a few files need CommonJS
+- the package is mostly ESM but some entrypoints are still CommonJS
+- a build tool emits CommonJS for a specific output file and you want Node to interpret it correctly
+
+### Important limitation
+
+Renaming the file only helps if the entire load chain remains CommonJS-compatible. If that `.cjs` file `require()`s a package that has published only ESM entrypoints, the error can still occur, but now at the dependency boundary rather than the local file.
+
+## Fix 4: Move the config load to an ESM-compatible path
+
+If configuration is loaded from an initialization module, move that load into a module that already uses ESM semantics.
+
+Example with direct ESM import:
+
+```ts
+import config from './config.json' with { type: 'json' };
+
+export const appConfig = {
+  port: config.port,
+  env: config.env ?? 'development'
+};
+```
+
+Example with an async initializer:
+
+```ts
+export async function loadConfig() {
+  const { default: config } = await import('./config.json', {
+    with: { type: 'json' }
+  });
+
+  return config;
+}
+```
+
+### Why this works
+
+The load path no longer depends on CommonJS `require()`. It uses the ESM loader consistently, so package boundary rules are applied once, not mixed across two module systems.
+
+### When this is useful
+
+This is the better option when:
+
+- the codebase is already ESM-first
+- config loading can be async
+- the same code should run in modern Node without CommonJS compatibility shims
+
+## Why transpiled helpers can still fail
+
+A common source of confusion is generated code that looks like CommonJS, but is placed in a package marked `type: "module"`.
+
+For example, a build output might contain:
+
+```js
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+const config = require('./config.json');
+```
+
+That file still breaks if it is saved as `.js` inside a `type: "module"` package.
+
+Node does not inspect the transpiler’s output to infer intent. It reads the file extension and package boundary first. A CommonJS-looking body inside a `.js` file is not enough to force CommonJS mode.
+
+To make emitted CommonJS work, use one of these:
+
+- emit `.cjs`
+- place the file under a nested `package.json` with `type: "commonjs"`
+- change the output target to ESM and switch the import syntax
+
+## Package boundary rules and nested folders
+
+Package boundaries can create mixed module behavior in the same repository.
+
+Example layout:
+
+```text
+repo/
+  package.json        { "type": "module" }
+  src/
+    index.js
+    legacy/
+      package.json    { "type": "commonjs" }
+      helper.js
+```
+
+In this layout:
+
+- `src/index.js` is ESM
+- `src/legacy/helper.js` is CommonJS because of the nested package boundary
+
+That means the same extension, `.js`, can mean different things depending on where the file lives. If a `require('./config.json')` call fails in one location but not another, the nearest `package.json` is often the reason.
+
+## A practical decision guide
+
+If the file is ESM and you only need JSON config, prefer:
+
+```ts
+import config from './config.json' with { type: 'json' };
+```
+
+Use `createRequire()` when you must keep synchronous CommonJS-style loading inside ESM:
+
+```ts
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const config = require('./config.json');
+```
+
+Rename to `.cjs` when the file should stay CommonJS:
+
+```js
+const config = require('./config.json');
+```
+
+Move the load to an ESM-compatible path when the project is already migrating and the config should follow the ESM loader instead of bridging back to CommonJS.
+
+## Keeping the error from returning
+
+The failure comes from mixing module systems across a package boundary. Keep the project consistent at the file and package level.
+
+Use these checks:
+
+- ensure `package.json` `type` matches the intended default for `.js`
+- use `.cjs` for CommonJS files inside an ESM package
+- use `.mjs` or `type: "module"` for ESM files consistently
+- load JSON in ESM with an import assertion
+- use `createRequire()` only where CommonJS semantics are required
+- align TypeScript `module` and `moduleResolution` with Node’s runtime rules, such as `NodeNext`
+
+If the project is ESM-first, the safest default is ESM JSON import with an assertion. If compatibility with existing CommonJS code matters, `createRequire()` is the least invasive bridge. If a file is truly CommonJS, give it `.cjs` so Node does not have to guess.
