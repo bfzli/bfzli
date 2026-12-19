@@ -2,20 +2,6 @@
     "generatedAt": "2026-12-14T08:47:44.390Z",
     "ideas": [
         {
-            "cell": "node-commonjs-json-import::node::json-module-esm",
-            "title": "Node Refuses `require('./config.json')` in an ES Module Package with `ERR_REQUIRE_ESM`",
-            "description": "Explain why JSON and package type settings change module loading and how to import config safely in Node.",
-            "tags": [
-                "node",
-                "esm",
-                "commonjs",
-                "json",
-                "modules"
-            ],
-            "angle": "Open with the exact `ERR_REQUIRE_ESM` and show the file type combination that produces it. Explain Node's package boundary rules, how `type: module` changes `.js` resolution, and why a CommonJS `require()` path can fail even when the target looks like plain JSON or a transpiled helper. Show the supported fixes: `import config from './config.json' with assert { type: 'json' }`, `createRequire()`, renaming files to `.cjs`, or moving the config load to an ESM-compatible path.",
-            "slug": "node-refuses-require-config-json-in-an-es-module-package-with-err-require-esm"
-        },
-        {
             "cell": "vite-module-federation-public-path::vite::remote-chunk-loading",
             "title": "Vite Cannot Load a Federated Remote Chunk Because `__federation_method_getRemote` Points at the Wrong URL",
             "description": "Describe the remote entry resolution problem in Vite module federation and how to fix the public path and remote URL mapping.",
@@ -70,18 +56,19 @@
     ],
     "drafted": [
         {
-            "cell": "bun-workspace-binary::bun::local-script-command",
-            "title": "Bun Workspaces Cannot Run a Package Script Because `bun run` Resolves the Wrong Workspace Binary",
-            "description": "Show how Bun picks workspace executables and how to make package-local scripts resolve the intended command.",
+            "cell": "node-commonjs-json-import::node::json-module-esm",
+            "title": "Node Refuses `require('./config.json')` in an ES Module Package with `ERR_REQUIRE_ESM`",
+            "description": "Explain why JSON and package type settings change module loading and how to import config safely in Node.",
             "tags": [
-                "bun",
-                "workspaces",
-                "package-json",
-                "cli"
+                "node",
+                "esm",
+                "commonjs",
+                "json",
+                "modules"
             ],
-            "angle": "Open with the exact command failure or wrong executable resolution and identify the workspace layout that triggers it. Explain how Bun resolves `package.json` scripts, `bin` entries, and local workspace dependencies, then show how to pin the script to the package root or invoke the binary through the correct workspace context. Cover `bun run --cwd`, workspace filtering, and when a direct path is safer than name-based resolution.",
-            "slug": "bun-workspaces-cannot-run-a-package-script-because-bun-run-resolves-the-wrong-workspace-binary",
-            "draftedAt": "2026-12-18T01:07:22.717Z"
+            "angle": "Open with the exact `ERR_REQUIRE_ESM` and show the file type combination that produces it. Explain Node's package boundary rules, how `type: module` changes `.js` resolution, and why a CommonJS `require()` path can fail even when the target looks like plain JSON or a transpiled helper. Show the supported fixes: `import config from './config.json' with assert { type: 'json' }`, `createRequire()`, renaming files to `.cjs`, or moving the config load to an ESM-compatible path.",
+            "slug": "node-refuses-require-config-json-in-an-es-module-package-with-err-require-esm",
+            "draftedAt": "2026-12-19T00:58:47.861Z"
         }
     ]
 }
