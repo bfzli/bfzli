@@ -1,0 +1,343 @@
+---
+title: "Vite Cannot Load a Federated Remote Chunk Because `__federation_method_getRemote` Points at the Wrong URL"
+description: "Describe the remote entry resolution problem in Vite module federation and how to fix the public path and remote URL mapping."
+tags: ["vite", "module-federation", "chunks", "frontend"]
+date: Dec 20, 2026
+cell: "vite-module-federation-public-path::vite::remote-chunk-loading"
+---
+
+`__federation_method_getRemote` fails to load a remote chunk in the browser with an error such as `TypeError: Failed to fetch dynamically imported module` or `Loading chunk X failed` because the generated chunk URL points at the wrong host, path, or base URL.
+
+## What breaks at runtime
+
+In a Vite module federation setup, the remote entry is only the first network request. The remote container then resolves additional chunk files through runtime code, often through `__federation_method_getRemote`.
+
+When that resolution is wrong, the browser requests a chunk URL that does not exist at the published location. The visible symptom is usually one of these:
+
+- `TypeError: Failed to fetch dynamically imported module: https://example.com/assets/remoteEntry.js`
+- `Loading chunk 123 failed.`
+- `Failed to resolve module specifier`
+- `__federation_method_getRemote is not a function` only if the federation runtime itself was not initialized correctly
+- More commonly, the runtime symbol exists, but it resolves the wrong URL and the fetch returns `404`
+
+The important detail is that the remote container loaded successfully enough to expose its federation runtime, but the remote chunk URLs it computes are invalid.
+
+## How Vite decides where chunks live
+
+Vite does not guess at runtime where static assets are hosted. It bakes a base URL into the build output through the `base` option in `vite.config.ts`.
+
+That base influences:
+
+- the main entry URL
+- dynamic import chunk URLs
+- CSS asset URLs
+- imported asset URLs referenced from the bundle
+
+For production builds, Vite rewrites chunk references so they are prefixed with the configured `base`. If `base` is `/app/`, a chunk emitted as `assets/foo-ABC123.js` becomes available at `/app/assets/foo-ABC123.js`.
+
+Module federation adds one more layer. The remote container also needs to know where its own emitted chunks are hosted. If the remote entry is served from one path, but the chunks are hosted somewhere else, the federation runtime can generate URLs that point to the wrong place unless the public path is aligned.
+
+That is why the remote entry’s base URL matters. It becomes the source of truth for loading subsequent chunks.
+
+## Why `__federation_method_getRemote` points at the wrong place
+
+The `@originjs/vite-plugin-federation` runtime uses a remote entry module and a remote URL mapping. The host loads the remote entry, then asks the federation runtime for exposed modules. During that process, the remote may perform internal `import()` calls for code-split chunks.
+
+Those imports resolve relative to the remote bundle’s effective public path. If the path is wrong, the browser requests chunk files from a location that does not contain them.
+
+This typically happens in one of these configurations:
+
+- `base` is left at `/`, but the app is deployed under `/subapp/`
+- the remote is built for one origin, but served from another
+- the remote entry is behind a reverse proxy that changes the visible path
+- the remote assets are uploaded to a CDN path different from the path used in the build
+- the host points `__federation__` remote mapping at a URL that serves the entry file, but not the chunk directory
+
+The fetch failure is not in the host container lookup itself. It is the chunk request that fails after the remote entry has already loaded.
+
+## The moving parts that must match
+
+Three values need to agree:
+
+1. The build `base` in Vite
+2. The deployment path where `remoteEntry.js` and chunk files are served
+3. The remote URL mapping used by the host
+
+If any one of them disagrees, the runtime may resolve the remote entry but fail on deeper chunks.
+
+A common bad setup looks like this:
+
+- build uses `base: '/'`
+- deploy serves the remote at `https://cdn.example.com/mfe-orders/`
+- host maps the remote to `https://cdn.example.com/mfe-orders/remoteEntry.js`
+
+The remote entry itself loads, but internally it may request `https://cdn.example.com/assets/chunk-XYZ.js` instead of `https://cdn.example.com/mfe-orders/assets/chunk-XYZ.js`.
+
+## Example remote configuration
+
+A remote built with `@originjs/vite-plugin-federation` should publish its assets under the same path prefix that the browser uses to access the bundle.
+
+```ts
+// vite.config.ts
+import { defineConfig } from 'vite'
+import federation from '@originjs/vite-plugin-federation'
+import react from '@vitejs/plugin-react'
+
+export default defineConfig({
+  base: '/mfe-orders/',
+  plugins: [
+    react(),
+    federation({
+      name: 'orders',
+      filename: 'remoteEntry.js',
+      exposes: {
+        './OrdersApp': './src/OrdersApp.tsx',
+      },
+      shared: ['react', 'react-dom'],
+    }),
+  ],
+  build: {
+    target: 'esnext',
+    assetsDir: 'assets',
+  },
+})
+```
+
+With this build, the generated output assumes the app is hosted at `/mfe-orders/`. The chunk URLs embedded into the bundle will be rooted there.
+
+If the remote is instead published at `https://static.example.com/widgets/orders/`, then `base` must match that deployment path.
+
+```ts
+export default defineConfig({
+  base: 'https://static.example.com/widgets/orders/',
+  plugins: [
+    federation({
+      name: 'orders',
+      filename: 'remoteEntry.js',
+      exposes: {
+        './OrdersApp': './src/OrdersApp.tsx',
+      },
+    }),
+  ],
+})
+```
+
+That form is valid when assets are served from a fixed CDN origin.
+
+## Example host mapping
+
+The host needs to point at the remote entry file, not at the remote app root.
+
+```ts
+// vite.config.ts
+import { defineConfig } from 'vite'
+import federation from '@originjs/vite-plugin-federation'
+import react from '@vitejs/plugin-react'
+
+export default defineConfig({
+  plugins: [
+    react(),
+    federation({
+      name: 'host',
+      remotes: {
+        orders: 'https://app.example.com/mfe-orders/remoteEntry.js',
+      },
+      shared: ['react', 'react-dom'],
+    }),
+  ],
+})
+```
+
+In many setups, the remote string can also be written as a promise-based loader if the URL is dynamic.
+
+```ts
+remotes: {
+  orders: `promise new Promise(resolve => {
+    const url = 'https://app.example.com/mfe-orders/remoteEntry.js'
+    const script = document.createElement('script')
+    script.src = url
+    script.onload = () => {
+      resolve({
+        get: (request) => window.orders.get(request),
+        init: (arg) => {
+          try {
+            return window.orders.init(arg)
+          } catch (e) {}
+        }
+      })
+    }
+    document.head.appendChild(script)
+  })`,
+},
+```
+
+That still does not fix chunk resolution by itself. The remote build must also emit URLs that match the asset host and prefix.
+
+## How reverse proxies break the path
+
+A reverse proxy can make the entry file appear under a path that is different from the upstream server’s own `base`.
+
+For example:
+
+- upstream dev server serves at `http://127.0.0.1:4173/`
+- proxy publishes it at `https://example.com/apps/orders/`
+
+If the Vite build uses `base: '/'`, the remote chunk URLs are generated as `/assets/...`, which the browser requests from `https://example.com/assets/...`. The proxy path is skipped.
+
+To fix this, align the remote build base with the public proxy prefix:
+
+```ts
+export default defineConfig({
+  base: '/apps/orders/',
+  server: {
+    origin: 'https://example.com',
+  },
+  plugins: [
+    federation({
+      name: 'orders',
+      filename: 'remoteEntry.js',
+      exposes: {
+        './OrdersApp': './src/OrdersApp.tsx',
+      },
+    }),
+  ],
+})
+```
+
+The `server.origin` setting helps during local dev and preview when absolute URLs need to be generated consistently. It does not replace `base`. The bundle still needs the correct deploy prefix.
+
+If the proxy strips the prefix before forwarding to upstream, the public asset path still needs to match the external URL. The browser only sees the external URL.
+
+## How to verify the failure mode
+
+Open DevTools and inspect the Network tab after the host loads the remote.
+
+Look for these requests:
+
+- `remoteEntry.js`
+- the failing chunk request, often under `assets/`
+- possibly CSS or image assets used by the remote
+
+The wrong URL often shows one of these patterns:
+
+- missing deploy prefix
+- duplicated prefix
+- wrong origin
+- URL rooted at `/assets/` when it should be `/mfe-orders/assets/`
+
+A direct 404 on the chunk request confirms the problem. A CORS error indicates a different issue, usually cross-origin headers, but the root cause can still be an incorrect URL.
+
+You can also inspect the built files. Search for the emitted asset path:
+
+```bash
+grep -R "assets/" dist/assets | head
+```
+
+If the path begins with the wrong prefix, the problem is in the build configuration, not in the host mapping.
+
+## Correcting the public path
+
+For a remote that is served from a subpath, the safest fix is to set `base` explicitly in the remote build.
+
+```ts
+// vite.config.ts
+import { defineConfig } from 'vite'
+import federation from '@originjs/vite-plugin-federation'
+
+export default defineConfig({
+  base: '/mfe-orders/',
+  plugins: [
+    federation({
+      name: 'orders',
+      filename: 'remoteEntry.js',
+      exposes: {
+        './OrdersApp': './src/OrdersApp.tsx',
+      },
+    }),
+  ],
+})
+```
+
+If the remote is deployed to a CDN origin, use the full URL form.
+
+```ts
+export default defineConfig({
+  base: 'https://cdn.example.com/mfe-orders/',
+})
+```
+
+Do not rely on the host to compensate for a wrong remote `base`. The host only loads the remote entry. The remote bundle computes its own internal asset URLs.
+
+## When runtime public path needs manual control
+
+Some setups compute the asset host at runtime. In those cases, the bundle may need a manual override before any remote code loads.
+
+With Vite, that is less common than in Webpack, but you can still inject an initial public path by serving the remote from a stable URL or by making the remote entry available under the same prefix as its chunks.
+
+If the federated remote is split across environments, a manifest-based approach is safer: the host resolves the correct remote entry URL from environment-specific configuration, and the remote build is published with a matching `base`.
+
+A manual runtime override only helps if the remote runtime reads from it. If the build already embedded incorrect chunk URLs, a path override in the host will not rewrite those emitted strings.
+
+## Recommended deployment layout
+
+A stable layout avoids most of these failures:
+
+- build remote with `base` equal to its public mount point
+- publish `remoteEntry.js` and `assets/` under that same prefix
+- point the host remote mapping at the exact `remoteEntry.js` URL
+- keep proxy rewrites transparent for the browser-visible path
+
+For example:
+
+```text
+https://example.com/mfe-orders/remoteEntry.js
+https://example.com/mfe-orders/assets/chunk-ABC123.js
+https://example.com/mfe-orders/assets/style-DEF456.css
+```
+
+If `remoteEntry.js` is at that URL, every other emitted file should be under the same `/mfe-orders/` prefix.
+
+## Minimal checklist for fixing the failure
+
+The remote build and the published URL must match exactly.
+
+```ts
+// remote vite.config.ts
+export default defineConfig({
+  base: '/mfe-orders/',
+  plugins: [
+    federation({
+      name: 'orders',
+      filename: 'remoteEntry.js',
+      exposes: {
+        './OrdersApp': './src/OrdersApp.tsx',
+      },
+    }),
+  ],
+})
+```
+
+```ts
+// host vite.config.ts
+export default defineConfig({
+  plugins: [
+    federation({
+      remotes: {
+        orders: 'https://example.com/mfe-orders/remoteEntry.js',
+      },
+    }),
+  ],
+})
+```
+
+Then verify that the browser can load a chunk directly at the expected path.
+
+```bash
+curl -I https://example.com/mfe-orders/assets/chunk-ABC123.js
+```
+
+A `200 OK` response confirms that the path exists where the bundle expects it.
+
+## Practical takeaway
+
+Prefer fixing the remote build `base` so it matches the actual public URL where the remote is hosted. That is the real source of `__federation_method_getRemote` chunk resolution, and it keeps chunk URLs, asset URLs, and proxy paths aligned. Use the host remote mapping only to point at the correct `remoteEntry.js`, and make sure the deployed `remoteEntry.js` and `assets/` directory live under the same prefix.
