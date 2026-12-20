@@ -1,5 +1,5 @@
 {
-    "generatedAt": "2026-12-14T08:47:44.390Z",
+    "generatedAt": "2026-12-20T22:55:35.459Z",
     "ideas": [
         {
             "cell": "docker-entrypoint-permissions::docker::non-root-write-failure",
@@ -39,6 +39,85 @@
             ],
             "angle": "Open with the route reload or loader re-run caused by a search param update. Explain that Remix keys loader requests by URL, so changing the query string is a navigation, not a local state mutation. Show how to separate UI state from loader-driven filters, debounce updates, use `replace` when appropriate, and keep loader work bounded to the params that truly matter.",
             "slug": "remix-reloads-the-route-on-usesearchparams-changes-because-the-loader-depends-on-the-query-string"
+        },
+        {
+            "cell": "react-native-ios-localized-font-name::react-native::asset-name-mismatch",
+            "title": "React Native iOS Fails to Render a Custom Font When the PostScript Name Does Not Match the File Name",
+            "description": "iOS can bundle the font file but still skip it if `fontFamily` uses the wrong PostScript name.",
+            "tags": [
+                "react-native",
+                "ios",
+                "fonts",
+                "assets"
+            ],
+            "angle": "Explain why the font file can be present in the app bundle while `fontFamily` still fails on iOS. Cover the difference between the filename, the PostScript name, and the family name reported by the font itself, then show how to verify the correct value and wire it through `Info.plist` and `react-native.config.js`.",
+            "slug": "react-native-ios-fails-to-render-a-custom-font-when-the-postscript-name-does-not-match-the-file-name"
+        },
+        {
+            "cell": "cloudflare-pages-git-link-project::cloudflare-pages::account-connection",
+            "title": "Connect a Cloudflare Account to Pages Without the Project Staying Unlinked",
+            "description": "A Pages project can stay disconnected from the right account and never receive deployments or preview builds.",
+            "tags": [
+                "cloudflare-pages",
+                "deployment",
+                "accounts",
+                "git"
+            ],
+            "angle": "Explain the account and project association that Pages stores in the dashboard and CLI flow. Cover how to confirm the account you are logged into, re-link the project to the correct account or zone, and verify that the Git integration is attached to the intended Pages project.",
+            "slug": "connect-a-cloudflare-account-to-pages-without-the-project-staying-unlinked"
+        },
+        {
+            "cell": "remix-hydration-loader-redirect::remix::server-client-branching",
+            "title": "Remix Hydrates Different Markup When a Loader Branches on `window` or `document`",
+            "description": "Server and client render different HTML when route code branches on browser globals during initial render.",
+            "tags": [
+                "remix",
+                "hydration",
+                "ssr",
+                "react"
+            ],
+            "angle": "Explain why loader data and render logic must produce the same first-pass markup on the server and the client. Show how browser-only checks in shared components create divergent HTML, then fix it by moving client-only work into `useEffect`, `client-only` boundaries, or separate routes.",
+            "slug": "remix-hydrates-different-markup-when-a-loader-branches-on-window-or-document"
+        },
+        {
+            "cell": "astro-scripts-hydrate-after-domcontentloaded::astro::late-hydration",
+            "title": "Astro Fails to Hydrate a Component When the Client Script Runs After the DOM Changes",
+            "description": "A hydrated island can miss its target if the DOM is replaced or moved before Astro attaches the client script.",
+            "tags": [
+                "astro",
+                "hydration",
+                "islands",
+                "javascript"
+            ],
+            "angle": "Explain how Astro hydration targets a specific SSR output and why DOM mutation before hydration breaks the attachment point. Cover the mechanism behind `client:load`, `client:idle`, and `client:visible`, and show how to keep the server-rendered markup stable until hydration completes.",
+            "slug": "astro-fails-to-hydrate-a-component-when-the-client-script-runs-after-the-dom-changes"
+        },
+        {
+            "cell": "vite-package-entry-export-map::vite::library-mode-exports",
+            "title": "Publish a Vite Library with the Correct `exports` Map for ESM and CommonJS Consumers",
+            "description": "A packaged library can build successfully but still import the wrong file unless `package.json` exports are mapped correctly.",
+            "tags": [
+                "vite",
+                "library",
+                "package-json",
+                "exports",
+                "esm"
+            ],
+            "angle": "Explain how Node, bundlers, and TypeScript resolve a package entry through `main`, `module`, and `exports`. Show how to publish separate ESM and CommonJS entry points, map subpaths explicitly, and avoid deep-import breakage for consumers.",
+            "slug": "publish-a-vite-library-with-the-correct-exports-map-for-esm-and-commonjs-consumers"
+        },
+        {
+            "cell": "next-build-client-only-window-access::nextjs::browser-api-import-at-build-time",
+            "title": "Next.js Build Fails When a Client Component Imports a Browser API at Module Scope",
+            "description": "`window` or `document` at module scope can crash the Next.js build before the component ever reaches the browser.",
+            "tags": [
+                "nextjs",
+                "build",
+                "browser-api",
+                "react"
+            ],
+            "angle": "Explain that `'use client'` does not defer module evaluation during bundling. Cover why top-level browser API access still runs in the Node build process, then fix it by moving browser work into effects, event handlers, or dynamically imported client-only modules.",
+            "slug": "next-js-build-fails-when-a-client-component-imports-a-browser-api-at-module-scope"
         }
     ],
     "drafted": [
