@@ -2,19 +2,6 @@
     "generatedAt": "2026-12-14T08:47:44.390Z",
     "ideas": [
         {
-            "cell": "vite-module-federation-public-path::vite::remote-chunk-loading",
-            "title": "Vite Cannot Load a Federated Remote Chunk Because `__federation_method_getRemote` Points at the Wrong URL",
-            "description": "Describe the remote entry resolution problem in Vite module federation and how to fix the public path and remote URL mapping.",
-            "tags": [
-                "vite",
-                "module-federation",
-                "chunks",
-                "frontend"
-            ],
-            "angle": "Open with the missing remote chunk or failed fetch and name the exact federation runtime symbol involved. Explain how Vite builds chunk URLs, why the remote entry's base URL matters, and how mismatched `base`, asset hosting, or reverse proxies break runtime loading. Show how to configure the remote URL, public path, and deployment base so chunk requests resolve to the published assets.",
-            "slug": "vite-cannot-load-a-federated-remote-chunk-because-federation-method-getremote-points-at-the-wrong-url"
-        },
-        {
             "cell": "docker-entrypoint-permissions::docker::non-root-write-failure",
             "title": "Docker Containers Fail with `EACCES: permission denied, mkdir '/app/.cache'` When the Image Runs as Non-Root",
             "description": "Show why a non-root container cannot write to the app directory and how to fix ownership, permissions, or mount points.",
@@ -56,19 +43,18 @@
     ],
     "drafted": [
         {
-            "cell": "node-commonjs-json-import::node::json-module-esm",
-            "title": "Node Refuses `require('./config.json')` in an ES Module Package with `ERR_REQUIRE_ESM`",
-            "description": "Explain why JSON and package type settings change module loading and how to import config safely in Node.",
+            "cell": "vite-module-federation-public-path::vite::remote-chunk-loading",
+            "title": "Vite Cannot Load a Federated Remote Chunk Because `__federation_method_getRemote` Points at the Wrong URL",
+            "description": "Describe the remote entry resolution problem in Vite module federation and how to fix the public path and remote URL mapping.",
             "tags": [
-                "node",
-                "esm",
-                "commonjs",
-                "json",
-                "modules"
+                "vite",
+                "module-federation",
+                "chunks",
+                "frontend"
             ],
-            "angle": "Open with the exact `ERR_REQUIRE_ESM` and show the file type combination that produces it. Explain Node's package boundary rules, how `type: module` changes `.js` resolution, and why a CommonJS `require()` path can fail even when the target looks like plain JSON or a transpiled helper. Show the supported fixes: `import config from './config.json' with assert { type: 'json' }`, `createRequire()`, renaming files to `.cjs`, or moving the config load to an ESM-compatible path.",
-            "slug": "node-refuses-require-config-json-in-an-es-module-package-with-err-require-esm",
-            "draftedAt": "2026-12-19T00:58:47.861Z"
+            "angle": "Open with the missing remote chunk or failed fetch and name the exact federation runtime symbol involved. Explain how Vite builds chunk URLs, why the remote entry's base URL matters, and how mismatched `base`, asset hosting, or reverse proxies break runtime loading. Show how to configure the remote URL, public path, and deployment base so chunk requests resolve to the published assets.",
+            "slug": "vite-cannot-load-a-federated-remote-chunk-because-federation-method-getremote-points-at-the-wrong-url",
+            "draftedAt": "2026-12-20T00:19:27.280Z"
         }
     ]
 }
