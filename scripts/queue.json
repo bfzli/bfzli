@@ -2,19 +2,6 @@
     "generatedAt": "2026-12-20T22:55:35.459Z",
     "ideas": [
         {
-            "cell": "docker-entrypoint-permissions::docker::non-root-write-failure",
-            "title": "Docker Containers Fail with `EACCES: permission denied, mkdir '/app/.cache'` When the Image Runs as Non-Root",
-            "description": "Show why a non-root container cannot write to the app directory and how to fix ownership, permissions, or mount points.",
-            "tags": [
-                "docker",
-                "permissions",
-                "filesystem",
-                "containers"
-            ],
-            "angle": "Open with the exact `EACCES` path and identify whether the failure happens during startup, build, or a mounted volume write. Explain Linux file ownership inside containers, why `USER node` or another non-root user cannot write to root-owned directories, and how bind mounts can override image permissions. Show the fixes: `chown` during build, write to a dedicated volume, or point caches and temp files at a writable path.",
-            "slug": "docker-containers-fail-with-eacces-permission-denied-mkdir-app-cache-when-the-image-runs-as-non-root"
-        },
-        {
             "cell": "astro-islands-client-only::astro::island-hydration-delay",
             "title": "Astro Hydrates a Client Component Too Late and the Button Stays Inert After Page Load",
             "description": "Explain why an Astro island may render HTML without immediate interactivity and how hydration directives control when client code starts.",
@@ -122,18 +109,18 @@
     ],
     "drafted": [
         {
-            "cell": "vite-module-federation-public-path::vite::remote-chunk-loading",
-            "title": "Vite Cannot Load a Federated Remote Chunk Because `__federation_method_getRemote` Points at the Wrong URL",
-            "description": "Describe the remote entry resolution problem in Vite module federation and how to fix the public path and remote URL mapping.",
+            "cell": "docker-entrypoint-permissions::docker::non-root-write-failure",
+            "title": "Docker Containers Fail with `EACCES: permission denied, mkdir '/app/.cache'` When the Image Runs as Non-Root",
+            "description": "Show why a non-root container cannot write to the app directory and how to fix ownership, permissions, or mount points.",
             "tags": [
-                "vite",
-                "module-federation",
-                "chunks",
-                "frontend"
+                "docker",
+                "permissions",
+                "filesystem",
+                "containers"
             ],
-            "angle": "Open with the missing remote chunk or failed fetch and name the exact federation runtime symbol involved. Explain how Vite builds chunk URLs, why the remote entry's base URL matters, and how mismatched `base`, asset hosting, or reverse proxies break runtime loading. Show how to configure the remote URL, public path, and deployment base so chunk requests resolve to the published assets.",
-            "slug": "vite-cannot-load-a-federated-remote-chunk-because-federation-method-getremote-points-at-the-wrong-url",
-            "draftedAt": "2026-12-20T00:19:27.280Z"
+            "angle": "Open with the exact `EACCES` path and identify whether the failure happens during startup, build, or a mounted volume write. Explain Linux file ownership inside containers, why `USER node` or another non-root user cannot write to root-owned directories, and how bind mounts can override image permissions. Show the fixes: `chown` during build, write to a dedicated volume, or point caches and temp files at a writable path.",
+            "slug": "docker-containers-fail-with-eacces-permission-denied-mkdir-app-cache-when-the-image-runs-as-non-root",
+            "draftedAt": "2026-12-21T00:51:51.943Z"
         }
     ]
 }
