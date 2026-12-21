@@ -1,0 +1,319 @@
+---
+title: "Docker Containers Fail with `EACCES: permission denied, mkdir '/app/.cache'` When the Image Runs as Non-Root"
+description: "Show why a non-root container cannot write to the app directory and how to fix ownership, permissions, or mount points."
+tags: ["docker", "permissions", "filesystem", "containers"]
+date: Dec 21, 2026
+cell: "docker-entrypoint-permissions::docker::non-root-write-failure"
+---
+
+Docker startup fails with `EACCES: permission denied, mkdir '/app/.cache'` when the process runs as a non-root user and tries to create a cache directory under a root-owned application path. The same error can also appear when a mounted volume replaces a writable path from the image with a host directory that the container user cannot write to.
+
+## What the error means
+
+`EACCES` is the Linux permission error for “permission denied”. In this case, the process is calling `mkdir('/app/.cache')` and the kernel refuses the write because the effective user inside the container does not have write permission on `/app`.
+
+This is not a Node.js-specific issue. Node just reports the underlying filesystem error. The same pattern affects package managers, test runners, build tools, and any runtime that wants to write cache, temp, or state files under the application directory.
+
+The important detail is where the failure happens:
+
+- **Startup/runtime**: the app starts, then crashes when it first tries to create `.cache`, `.next`, `.vite`, `.parcel-cache`, `dist`, or another writable directory.
+- **Build**: `docker build` fails during a `RUN` step because a build tool writes into `/app`.
+- **Mounted volume write**: the container image is fine, but a bind mount from the host masks the image’s permissions and makes the directory unwritable.
+
+## Why non-root cannot write to `/app`
+
+Linux permissions inside a container work the same way they do on a normal Linux system. A container does not get special access just because it is a container. Processes run with a numeric UID and GID. Files and directories also have a UID, GID, and mode bits.
+
+A common Dockerfile looks like this:
+
+```dockerfile
+FROM node:20-alpine
+
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY . .
+
+USER node
+CMD ["node", "server.js"]
+```
+
+This looks reasonable because `node` is a common non-root user in the official Node images. The problem is ownership. `WORKDIR /app` creates `/app` as `root:root` unless ownership is changed later. `COPY . .` also writes files as `root` during build. When the final container runs as `node`, that user usually cannot create new files in `/app` unless the directory mode allows group or world writes.
+
+A directory is writable only if the process has:
+
+- write permission on the directory itself
+- execute permission on the directory to traverse it
+- matching ownership, group membership, or permissive mode bits
+
+If `/app` is `drwxr-xr-x` and owned by `root:root`, a `node` user with UID `1000` cannot create `/app/.cache`. That is exactly what `mkdir` is trying to do.
+
+## Confirm the ownership and mode
+
+You can inspect the image or running container with `ls -ld`:
+
+```sh
+docker run --rm -it --entrypoint sh your-image:latest -c 'id && ls -ld /app /app/.cache || true'
+```
+
+Typical output shows the mismatch:
+
+```text
+uid=1000(node) gid=1000(node) groups=1000(node)
+drwxr-xr-x    1 root     root          4096 Jan  1 00:00 /app
+```
+
+If `/app` is owned by `root` and not group- or world-writable, `node` cannot create files there.
+
+If the directory exists but the failure happens only after mounting code with `-v`, check the host directory too. Bind mounts preserve host ownership and mode. Inside the container, the mounted path appears with the host’s metadata, not the image’s metadata.
+
+## Fix 1: Change ownership during the image build
+
+The most direct fix is to create the application directory as root during build, then `chown` it to the runtime user before switching users.
+
+A typical Dockerfile:
+
+```dockerfile
+FROM node:20-alpine
+
+WORKDIR /app
+
+COPY package*.json ./
+RUN npm ci
+
+COPY . .
+
+RUN chown -R node:node /app
+
+USER node
+
+CMD ["node", "server.js"]
+```
+
+This works because `RUN chown -R node:node /app` changes ownership of the files already copied into the image. After that, `USER node` can write to `/app` and its subdirectories.
+
+If you want to avoid changing the entire tree recursively, you can be more selective:
+
+```dockerfile
+FROM node:20-alpine
+
+WORKDIR /app
+
+COPY --chown=node:node package*.json ./
+RUN npm ci
+
+COPY --chown=node:node . .
+
+USER node
+CMD ["node", "server.js"]
+```
+
+`COPY --chown=node:node` sets ownership at copy time. This is often better than a recursive `chown` because it avoids an extra filesystem pass and keeps ownership correct from the start.
+
+### Why this works
+
+The runtime user can only create `mkdir('/app/.cache')` if `/app` is writable. Ownership to `node` gives that user write permission because the directory mode usually includes owner write access, such as `drwxr-xr-x` with the owner set to `node`. The exact mode matters less once the owner matches the runtime UID.
+
+## Fix 2: Write caches and temp files to a dedicated writable path
+
+Writing application caches directly into the app source tree is fragile. A better pattern is to place runtime-only files in a directory designed for writes, such as `/tmp` or `/var/tmp`, or a dedicated path owned by the runtime user.
+
+For Node-based tools, many cache locations can be redirected through environment variables or tool flags.
+
+Examples:
+
+```dockerfile
+FROM node:20-alpine
+
+WORKDIR /app
+
+COPY --chown=node:node package*.json ./
+RUN npm ci
+
+COPY --chown=node:node . .
+
+ENV HOME=/tmp
+ENV npm_config_cache=/tmp/npm-cache
+ENV XDG_CACHE_HOME=/tmp/.cache
+
+USER node
+CMD ["node", "server.js"]
+```
+
+This helps when a package or tool tries to use a cache under `$HOME` or under the current working directory. Setting `HOME=/tmp` and `XDG_CACHE_HOME=/tmp/.cache` gives the process a writable place to store runtime files.
+
+For temporary files, some libraries obey `TMPDIR`, `TEMP`, or `TMP`:
+
+```dockerfile
+ENV TMPDIR=/tmp
+ENV TEMP=/tmp
+ENV TMP=/tmp
+```
+
+For Next.js, the default `.next` output is usually inside the app tree, so ownership still matters. For Vite, the cache can often be moved by configuring `cacheDir`. For tools that write under `node_modules/.cache`, using a writable mount or fixing ownership is usually cleaner than scattering writable directories throughout the image.
+
+The key mechanism is simple: if the process can be told to write somewhere else, then the source tree can remain read-only or root-owned, and the runtime write path can be explicitly controlled.
+
+## Fix 3: Use a dedicated volume for writable state
+
+If the container needs persistent cache or state, do not store it in `/app` unless that directory is owned by the runtime user. Use a named volume or a separate mount point.
+
+Example with Docker Compose:
+
+```yaml
+services:
+  app:
+    image: your-image:latest
+    user: "1000:1000"
+    volumes:
+      - app-cache:/cache
+    environment:
+      XDG_CACHE_HOME: /cache
+      npm_config_cache: /cache/npm
+
+volumes:
+  app-cache:
+```
+
+In this setup, `/cache` is a dedicated writable mount. The app should be configured to place caches there rather than under `/app`.
+
+If the app uses a framework-specific cache directory, configure it explicitly:
+
+```dockerfile
+ENV XDG_CACHE_HOME=/cache
+ENV HOME=/cache
+```
+
+And if the application code creates files directly, point it at the mount:
+
+```ts
+import fs from "node:fs/promises";
+
+await fs.mkdir("/cache/my-app", { recursive: true });
+```
+
+A dedicated volume is especially useful when cache invalidation matters less than write reliability. It keeps runtime data separate from application code and avoids permission problems introduced by source mounts.
+
+## Why bind mounts override image permissions
+
+A common source of confusion is that the image is built with correct ownership, but the container still fails when started with a bind mount.
+
+For example:
+
+```sh
+docker run --rm -it \
+  -v "$PWD:/app" \
+  your-image:latest
+```
+
+The host directory now replaces `/app` inside the container. Any ownership or mode bits from the image copy are hidden. If the host path is owned by your local user on macOS or by `root` on Linux, the container user may see different permissions than expected.
+
+This is why an image that works without a mount can fail immediately with a mount. The write target is no longer the directory that was `chown`ed during build. It is the host directory.
+
+You can verify the mounted path with:
+
+```sh
+docker run --rm -it \
+  -v "$PWD:/app" \
+  --entrypoint sh \
+  your-image:latest -c 'id && ls -ld /app'
+```
+
+If the container user is `node` and `/app` is not writable, the same `EACCES` appears as soon as the app tries to create `.cache`.
+
+### Fixing bind mount cases
+
+There are three standard approaches:
+
+1. **Run the container with a matching UID/GID**
+   - On Linux, pass `--user "$(id -u):$(id -g)"`.
+   - This matches the container process to the host file owner.
+
+2. **Change the host directory ownership or mode**
+   - For local development, adjust the host path so the container user can write it.
+   - Use `chown` or `chmod` carefully; do not make the tree world-writable unless that is intentional.
+
+3. **Mount only the code, not the writable directories**
+   - Keep caches, temp files, and generated artifacts on a named volume or in `/tmp`.
+   - Avoid bind mounting the entire app directory if the runtime needs to write there.
+
+Example using a separate writable cache mount:
+
+```sh
+docker run --rm -it \
+  -v "$PWD:/app" \
+  -v app-cache:/cache \
+  -e XDG_CACHE_HOME=/cache \
+  your-image:latest
+```
+
+This allows source code to come from the host while cache writes go to a Docker-managed volume.
+
+## Startup, build, and runtime differences
+
+The same error string can appear in different phases, but the mechanism changes slightly.
+
+### During startup
+
+The app container starts successfully, then a runtime library creates a cache directory. This is the most common case for `mkdir '/app/.cache'`.
+
+Fix the runtime user permissions or redirect the cache path.
+
+### During build
+
+A `RUN` command in the Dockerfile executes as root by default, so a pure permission issue during build usually comes from switching users too early or from mounting build context into a restricted step. For example:
+
+```dockerfile
+FROM node:20-alpine
+WORKDIR /app
+USER node
+COPY . .
+RUN npm ci
+```
+
+This can fail because `node` cannot write into `/app` during the `COPY` or `RUN` steps. The `COPY` instruction itself is handled by Docker, but subsequent filesystem writes during `RUN` happen as the selected user. If build steps need write access, either keep them as root until the ownership is set, or set ownership with `COPY --chown` and then switch users.
+
+### During mounted volume writes
+
+The image can be correct, but the bind mount can still produce `EACCES`. In that case, the host filesystem permissions are the real cause.
+
+## A practical Dockerfile pattern
+
+A robust pattern for Node applications is:
+
+```dockerfile
+FROM node:20-alpine
+
+WORKDIR /app
+
+COPY --chown=node:node package*.json ./
+RUN npm ci
+
+COPY --chown=node:node . .
+
+ENV HOME=/tmp
+ENV XDG_CACHE_HOME=/tmp/.cache
+ENV npm_config_cache=/tmp/npm-cache
+
+USER node
+
+CMD ["node", "server.js"]
+```
+
+This does three things:
+
+- ensures the app files are owned by the runtime user
+- gives common cache paths a writable location
+- avoids running the application as root
+
+If the app still writes to `/app/.cache`, then either the application code is hardcoded to that location or a dependency is using the current working directory as its cache root. In that case, either change the tool configuration or make `/app` writable to the runtime user.
+
+## How to keep it from coming back
+
+Prefer one of these designs:
+
+- **Best default**: `COPY --chown` plus `USER node`, and write caches to `/tmp` or another dedicated writable path.
+- **For persistent runtime state**: mount a named volume and point cache or temp paths at that volume.
+- **For host bind mounts**: match the container UID/GID to the host user, or avoid mounting writable runtime paths from the host.
+
+The practical takeaway is to separate code from writable state. If the image runs as non-root, the directories it writes to must be owned by that runtime user or redirected to a writable volume. That prevents `EACCES: permission denied, mkdir '/app/.cache'` from returning when the container starts, when a build step runs, or when a host mount replaces image permissions.
