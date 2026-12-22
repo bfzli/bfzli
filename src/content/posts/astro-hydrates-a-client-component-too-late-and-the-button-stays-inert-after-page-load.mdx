@@ -1,0 +1,359 @@
+---
+title: "Astro Hydrates a Client Component Too Late and the Button Stays Inert After Page Load"
+description: "Explain why an Astro island may render HTML without immediate interactivity and how hydration directives control when client code starts."
+tags: ["astro", "hydration", "islands", "javascript"]
+date: Dec 22, 2026
+cell: "astro-islands-client-only::astro::island-hydration-delay"
+---
+
+A rendered Astro button stays inert after page load, and there is no runtime error text at all: the page HTML is present, but the island script never runs, so clicks do nothing.
+
+## What is breaking
+
+The visible break is not a crash. The component is in the DOM, but it behaves like plain markup. A button does not open a menu, a form control does not toggle state, and no event handlers fire after the page has loaded.
+
+In Astro, that usually means one of two things:
+
+- the component was rendered as static HTML only, with no hydration directive
+- the component has a hydration directive, but it defers execution until a later browser condition that has not happened yet
+
+Astro islands are server-rendered by default. The server outputs HTML, but the browser does not automatically attach client-side event handlers unless the component is marked with a `client:*` directive.
+
+If the page contains a button like this:
+
+```astro
+---
+import Counter from '../components/Counter.tsx';
+---
+
+<Counter />
+```
+
+then the server can emit the HTML for `Counter`, but the browser will not hydrate it. The markup appears, yet the component remains inert.
+
+## How Astro hydration works
+
+Astro’s client directives control when the browser downloads and executes the JavaScript for an island.
+
+The relevant directives are:
+
+- `client:load`
+- `client:idle`
+- `client:visible`
+
+Astro also supports `client:media`, but the three above are the ones that usually explain delayed or missing interactivity.
+
+The key mechanism is simple:
+
+1. Astro renders HTML on the server.
+2. The page ships to the browser with that HTML.
+3. If the component has a client directive, Astro includes a script reference for the island.
+4. The browser downloads the island code according to the directive.
+5. Hydration attaches event handlers and state to the already-rendered HTML.
+
+Without step 3, there is no browser-side island code to run.
+
+With a directive, the timing changes.
+
+## `client:load` starts hydration as soon as possible
+
+`client:load` tells Astro to hydrate the component immediately after the page starts loading.
+
+Use it for controls that must respond right away, such as:
+
+- navigation menus
+- search boxes
+- tabs
+- buttons with immediate click handlers
+- form enhancements that should work on first interaction
+
+Example:
+
+```astro
+---
+import Counter from '../components/Counter.tsx';
+---
+
+<Counter client:load />
+```
+
+This directive is the safest choice for interactive UI that is above the fold or expected to work immediately after page render.
+
+Mechanically, `client:load` causes the browser to fetch the island script during page load. Hydration can still occur after HTML has painted, but it does not wait for user idle time or visibility thresholds.
+
+If a button is inert because the island waits too long, `client:load` is usually the fix.
+
+## `client:idle` waits for browser idle time
+
+`client:idle` delays hydration until the browser is idle, using `requestIdleCallback` when available and a fallback timeout when needed.
+
+Use it for components that are not needed immediately, such as:
+
+- low-priority widgets
+- non-essential formatting helpers
+- controls below the fold that are unlikely to be clicked right away
+
+Example:
+
+```astro
+---
+import RelatedPosts from '../components/RelatedPosts.tsx';
+---
+
+<RelatedPosts client:idle />
+```
+
+This reduces contention with initial page work, but it also means the component may remain non-interactive for a while after page load. If a user expects instant behavior, `client:idle` can be too late.
+
+The important distinction is timing. The HTML exists immediately, but hydration is postponed. Until the idle callback runs, the browser has not attached the event handlers.
+
+For interactive controls, `client:idle` is often the wrong choice if the component is visible and usable as soon as the page loads.
+
+## `client:visible` waits until the island enters the viewport
+
+`client:visible` delays hydration until the component scrolls into view. Astro uses `IntersectionObserver` to watch for visibility.
+
+Use it for:
+
+- widgets far down the page
+- secondary UI that should not spend client resources until needed
+- components that are meaningless until the user scrolls to them
+
+Example:
+
+```astro
+---
+import Comments from '../components/Comments.tsx';
+---
+
+<Comments client:visible />
+```
+
+This is efficient for below-the-fold content, but it makes no sense for buttons the user can already see and try to use. If the component is visible on page load, `client:visible` still waits for the observer threshold and intersection conditions before hydration begins.
+
+That is why a button can look ready but remain inert. The markup is there, but the browser has not yet loaded or executed the island script.
+
+## Missing hydration leaves only static markup
+
+If a component is rendered without any `client:*` directive, Astro sends static HTML only.
+
+That is fine for:
+
+- headings
+- content cards without interaction
+- server-rendered syntax highlighting
+- static previews
+
+It is not fine for components that rely on browser events, `useState`, `onClick`, `onInput`, or any client-side framework behavior.
+
+A React example makes the point clear:
+
+```tsx
+// src/components/Counter.tsx
+import { useState } from 'react';
+
+export default function Counter() {
+  const [count, setCount] = useState(0);
+
+  return (
+    <button type="button" onClick={() => setCount(count + 1)}>
+      Count: {count}
+    </button>
+  );
+}
+```
+
+Rendered as:
+
+```astro
+---
+import Counter from '../components/Counter.tsx';
+---
+
+<Counter />
+```
+
+the output is static HTML. The `button` appears, but `onClick` is never wired up in the browser.
+
+Rendered as:
+
+```astro
+<Counter client:load />
+```
+
+the button hydrates and the click handler becomes active.
+
+The same rule applies to Vue, Svelte, Solid, Preact, and React islands. The component framework can define interactivity, but Astro only activates it when you explicitly opt in with a hydration directive.
+
+## Choosing the right directive for interactive controls
+
+A control that the user can see and use immediately should usually hydrate with `client:load`.
+
+Use `client:idle` only if a brief delay is acceptable.
+
+Use `client:visible` only if the control is below the fold or can stay static until the user reaches it.
+
+A practical mapping looks like this:
+
+```astro
+---
+import SearchBar from '../components/SearchBar.tsx';
+import NewsletterSignup from '../components/NewsletterSignup.tsx';
+import ChatWidget from '../components/ChatWidget.tsx';
+---
+
+<SearchBar client:load />
+<NewsletterSignup client:idle />
+<ChatWidget client:visible />
+```
+
+For a button that must respond when the page loads, `client:load` is the default choice. It minimizes surprises because hydration begins immediately, not after the browser gets around to it.
+
+If the component is interactive but not urgent, `client:idle` can reduce main-thread pressure. If the component is offscreen, `client:visible` avoids downloading and hydrating code that the user may never need.
+
+## Why the wrong directive makes the component look broken
+
+The markup and the behavior are separated in Astro.
+
+The server-side render gives you HTML. The hydration directive determines when the browser receives the code that reconnects that HTML to framework state and event handlers.
+
+With `client:visible`, a visible component can remain static until intersection logic decides it is in view. With `client:idle`, a user can click before hydration has started. With no directive, hydration never starts.
+
+That separation explains the common symptom:
+
+- HTML is present in view-source and in DevTools
+- the component appears styled correctly
+- no event listeners are attached
+- clicks do nothing
+
+This is not a CSS problem and not usually a component bug. It is a hydration timing problem.
+
+## How to confirm the island script is present
+
+Start by checking the generated page source, not just the DOM after scripts run.
+
+Open the page and inspect the HTML response. You should see Astro-generated module script references or island-specific script tags depending on the build output. The exact shape varies by adapter and build mode, but the important part is that the component’s client-side code should be included somewhere in the delivered page.
+
+You can also inspect the browser DevTools Network tab:
+
+1. Reload the page.
+2. Filter by `JS`.
+3. Look for chunk files associated with your component.
+4. Confirm that the island bundle is requested.
+
+If the component is not hydrated, there may be no request for its client code at all.
+
+Another useful check is the Astro build output. Run:
+
+```bash
+npm run build
+```
+
+or, if you want the direct command:
+
+```bash
+npx astro build
+```
+
+Then inspect the emitted files in `dist/`. You should see client assets generated for hydrated islands. If the component was omitted from hydration, the static HTML will still exist, but there will be no corresponding browser bundle for it to load and execute at runtime.
+
+For local debugging, you can also search the built output for your component name or expected client bundle path:
+
+```bash
+grep -R "Counter" dist/
+```
+
+A hydrated island should have some trace in the generated assets or manifest. A purely static component will not.
+
+## Common mistakes that produce inert UI
+
+Several patterns lead to static markup with no interactivity.
+
+### Forgetting the directive entirely
+
+```astro
+<Counter />
+```
+
+This renders HTML only.
+
+### Using `client:visible` for an above-the-fold button
+
+```astro
+<Counter client:visible />
+```
+
+This can delay hydration until the observer fires. The user sees the button before it is active.
+
+### Using `client:idle` for a control that must respond immediately
+
+```astro
+<Counter client:idle />
+```
+
+This can leave the button inert long enough for a fast click to miss the handler.
+
+### Wrapping interactive content in a static shell and hydrating the wrong component
+
+If a parent component is hydrated but the actual button lives in a child that remains server-only, the visible control can still be inert. Hydration has to reach the component that owns the event handlers.
+
+## A direct debugging checklist
+
+If a component renders but does not respond, check these points in order:
+
+1. Confirm the component contains browser-side behavior, such as `onClick` or state.
+2. Confirm it is rendered with a `client:*` directive.
+3. Use `client:load` for controls that should work immediately.
+4. Use `client:idle` only for non-urgent UI.
+5. Use `client:visible` only for offscreen content.
+6. Inspect the Network tab to verify the island script downloads.
+7. Inspect the built output from `npx astro build` to confirm a client bundle exists.
+8. If the component is nested, ensure the hydrated component is the one that owns the interactive code.
+
+## Correct and incorrect examples
+
+Static-only rendering:
+
+```astro
+---
+import Toggle from '../components/Toggle.tsx';
+---
+
+<Toggle />
+```
+
+Hydrated immediately:
+
+```astro
+---
+import Toggle from '../components/Toggle.tsx';
+---
+
+<Toggle client:load />
+```
+
+Deferred until idle:
+
+```astro
+---
+import Toggle from '../components/Toggle.tsx';
+---
+
+<Toggle client:idle />
+```
+
+Deferred until visible:
+
+```astro
+---
+import Toggle from '../components/Toggle.tsx';
+---
+
+<Toggle client:visible />
+```
+
+If the toggle is visible and should work as soon as the page is ready, `client:load` is the appropriate directive.
+
+## Practical takeaway
+
+For interactive controls that must work right after page load, prefer `client:load`. It hydrates the island as early as possible and avoids the “HTML present, button inert” failure mode. Use `client:idle` only when a delay is acceptable, and use `client:visible` only for offscreen content. To prevent the problem from coming back, verify that the component’s client bundle is actually present in the built page and that the directive matches the time when the user expects the control to respond.
