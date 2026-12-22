@@ -2,19 +2,6 @@
     "generatedAt": "2026-12-20T22:55:35.459Z",
     "ideas": [
         {
-            "cell": "astro-islands-client-only::astro::island-hydration-delay",
-            "title": "Astro Hydrates a Client Component Too Late and the Button Stays Inert After Page Load",
-            "description": "Explain why an Astro island may render HTML without immediate interactivity and how hydration directives control when client code starts.",
-            "tags": [
-                "astro",
-                "hydration",
-                "islands",
-                "javascript"
-            ],
-            "angle": "Open with the symptom of a rendered component that never becomes interactive at the expected time. Explain Astro's client directives, how `client:load`, `client:idle`, and `client:visible` change when the browser downloads and runs the island script, and why missing hydration or the wrong directive leaves static markup only. Show how to choose the right directive for interactive controls and how to confirm the island script is present in the page.",
-            "slug": "astro-hydrates-a-client-component-too-late-and-the-button-stays-inert-after-page-load"
-        },
-        {
             "cell": "remix-query-param-reload::remix::search-param-state",
             "title": "Remix Reloads the Route on `useSearchParams()` Changes Because the Loader Depends on the Query String",
             "description": "Show how Remix treats search params as loader inputs and how to update URL state without unnecessary full reload behavior.",
@@ -109,18 +96,18 @@
     ],
     "drafted": [
         {
-            "cell": "docker-entrypoint-permissions::docker::non-root-write-failure",
-            "title": "Docker Containers Fail with `EACCES: permission denied, mkdir '/app/.cache'` When the Image Runs as Non-Root",
-            "description": "Show why a non-root container cannot write to the app directory and how to fix ownership, permissions, or mount points.",
+            "cell": "astro-islands-client-only::astro::island-hydration-delay",
+            "title": "Astro Hydrates a Client Component Too Late and the Button Stays Inert After Page Load",
+            "description": "Explain why an Astro island may render HTML without immediate interactivity and how hydration directives control when client code starts.",
             "tags": [
-                "docker",
-                "permissions",
-                "filesystem",
-                "containers"
+                "astro",
+                "hydration",
+                "islands",
+                "javascript"
             ],
-            "angle": "Open with the exact `EACCES` path and identify whether the failure happens during startup, build, or a mounted volume write. Explain Linux file ownership inside containers, why `USER node` or another non-root user cannot write to root-owned directories, and how bind mounts can override image permissions. Show the fixes: `chown` during build, write to a dedicated volume, or point caches and temp files at a writable path.",
-            "slug": "docker-containers-fail-with-eacces-permission-denied-mkdir-app-cache-when-the-image-runs-as-non-root",
-            "draftedAt": "2026-12-21T00:51:51.943Z"
+            "angle": "Open with the symptom of a rendered component that never becomes interactive at the expected time. Explain Astro's client directives, how `client:load`, `client:idle`, and `client:visible` change when the browser downloads and runs the island script, and why missing hydration or the wrong directive leaves static markup only. Show how to choose the right directive for interactive controls and how to confirm the island script is present in the page.",
+            "slug": "astro-hydrates-a-client-component-too-late-and-the-button-stays-inert-after-page-load",
+            "draftedAt": "2026-12-22T02:57:56.190Z"
         }
     ]
 }
