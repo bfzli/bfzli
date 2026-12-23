@@ -1,0 +1,364 @@
+---
+title: "Remix Reloads the Route on `useSearchParams()` Changes Because the Loader Depends on the Query String"
+description: "Show how Remix treats search params as loader inputs and how to update URL state without unnecessary full reload behavior."
+tags: ["remix", "search-params", "routing", "state"]
+date: Dec 23, 2026
+cell: "remix-query-param-reload::remix::search-param-state"
+---
+
+`useSearchParams()` updates trigger a Remix route reload, and the route loader runs again because the URL changed. There is no literal runtime error text here; the breakage is the unexpected navigation and repeated loader execution when the query string changes.
+
+## Why a query string update reloads the route
+
+In Remix, the URL is part of the data-loading key. A route loader is not tied to component-local state. It is tied to the current request URL, including `pathname` and `search`.
+
+When `useSearchParams()` changes the query string, Remix sees a navigation to a new URL. That is enough to invalidate the current loader result and request data again for matching routes. This is by design.
+
+The important part is the mechanism:
+
+- `searchParams` live in the browser URL.
+- Changing them creates a new navigation entry unless you use `replace`.
+- Remix re-runs loaders for routes whose data depends on the URL.
+- The route component re-renders with the new loader data.
+
+That means `useSearchParams()` is not a local state primitive. It is URL state. If the loader uses `request.url`, the route is asking Remix to treat the query string as an input.
+
+## Loader requests are keyed by URL
+
+A Remix loader receives a `Request`. That request includes the full URL. If the URL changes from `/products` to `/products?sort=price`, the loader request changes too.
+
+A minimal loader that reads query params looks like this:
+
+```ts
+import { json, type LoaderFunctionArgs } from "@remix-run/node";
+import { useLoaderData, useSearchParams } from "@remix-run/react";
+
+export async function loader({ request }: LoaderFunctionArgs) {
+  const url = new URL(request.url);
+  const sort = url.searchParams.get("sort") ?? "popular";
+  const page = Number(url.searchParams.get("page") ?? "1");
+
+  const items = await getProducts({ sort, page });
+
+  return json({ items, sort, page });
+}
+
+export default function ProductsRoute() {
+  const { items, sort, page } = useLoaderData<typeof loader>();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  function setSort(nextSort: string) {
+    const next = new URLSearchParams(searchParams);
+    next.set("sort", nextSort);
+    setSearchParams(next);
+  }
+
+  return (
+    <div>
+      <p>Sort: {sort}</p>
+      <p>Page: {page}</p>
+      <button onClick={() => setSort("price")}>Sort by price</button>
+      <ul>
+        {items.map((item) => (
+          <li key={item.id}>{item.name}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+async function getProducts(input: { sort: string; page: number }) {
+  return [
+    { id: "1", name: `${input.sort} item ${input.page}` },
+  ];
+}
+```
+
+This is not a bug. If the loader uses `sort` and `page`, then a change to either value should fetch new data.
+
+The problem starts when the UI uses the query string for values that do not belong in the loader.
+
+## Separate loader inputs from UI-only state
+
+If a value only affects the client-side presentation, it should not be part of the loader contract.
+
+Examples of UI-only state:
+
+- open or closed dropdowns
+- active tab before submission
+- temporary text in a search box
+- local sort preview that is not used in the query
+- panel expansion state
+
+Examples of loader inputs:
+
+- committed filter values
+- pagination
+- server-side sorting
+- record IDs
+- date ranges that change the result set
+
+If you put transient UI values into the URL, every keystroke or toggle becomes a navigation. That causes loader re-runs, cache churn, and extra server work.
+
+A common pattern is to keep local input state in React and only sync the committed value to the URL.
+
+```ts
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "@remix-run/react";
+
+export function SearchBox() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialQuery = searchParams.get("q") ?? "";
+  const [draft, setDraft] = useState(initialQuery);
+
+  useEffect(() => {
+    setDraft(initialQuery);
+  }, [initialQuery]);
+
+  const commit = useMemo(() => {
+    return (nextQuery: string) => {
+      const next = new URLSearchParams(searchParams);
+      if (nextQuery) {
+        next.set("q", nextQuery);
+      } else {
+        next.delete("q");
+      }
+      setSearchParams(next, { replace: true });
+    };
+  }, [searchParams, setSearchParams]);
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        commit(draft);
+      }}
+    >
+      <input
+        value={draft}
+        onChange={(event) => setDraft(event.currentTarget.value)}
+        placeholder="Search"
+      />
+      <button type="submit">Apply</button>
+    </form>
+  );
+}
+```
+
+Here, the input field is local state. The URL only changes on submit. That keeps loader reloads bounded to meaningful changes.
+
+## Use `replace` when the update is not a meaningful history step
+
+When a user is typing into a search field, each keystroke usually should not create a browser history entry. `setSearchParams(next, { replace: true })` updates the current entry instead of pushing a new one.
+
+That matters for two reasons:
+
+1. The back button stays usable.
+2. The history stack does not fill with intermediate query states.
+
+`replace` does not stop Remix from re-running loaders. It only changes history behavior. The navigation still happens, but it replaces the current entry.
+
+Use `replace` for:
+
+- debounced search text
+- slider drag updates
+- incremental filter editing
+- auto-saved form state
+
+Use the default push behavior for:
+
+- committed navigation between result pages
+- explicit filter changes the user should revisit
+- distinct application states that belong in history
+
+Example with `replace`:
+
+```ts
+import { useSearchParams } from "@remix-run/react";
+
+export function SortSelect() {
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  function onChange(event: React.ChangeEvent<HTMLSelectElement>) {
+    const next = new URLSearchParams(searchParams);
+    next.set("sort", event.currentTarget.value);
+    setSearchParams(next, { replace: true });
+  }
+
+  return (
+    <select value={searchParams.get("sort") ?? "popular"} onChange={onChange}>
+      <option value="popular">Popular</option>
+      <option value="price">Price</option>
+      <option value="rating">Rating</option>
+    </select>
+  );
+}
+```
+
+## Debounce updates that would otherwise reload on every keystroke
+
+If you bind `setSearchParams()` directly to an input’s `onChange`, each keystroke updates the URL. That produces a navigation for each character. The loader runs each time unless Remix can reuse cached data and the route does not depend on the changed inputs.
+
+Debouncing reduces the number of navigations.
+
+A straightforward implementation uses `useEffect` and `setTimeout`:
+
+```ts
+import { useEffect, useState } from "react";
+import { useSearchParams } from "@remix-run/react";
+
+export function DebouncedQueryInput() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlValue = searchParams.get("q") ?? "";
+  const [draft, setDraft] = useState(urlValue);
+
+  useEffect(() => {
+    setDraft(urlValue);
+  }, [urlValue]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      const next = new URLSearchParams(searchParams);
+      if (draft) {
+        next.set("q", draft);
+      } else {
+        next.delete("q");
+      }
+      setSearchParams(next, { replace: true });
+    }, 300);
+
+    return () => window.clearTimeout(id);
+  }, [draft, searchParams, setSearchParams]);
+
+  return <input value={draft} onChange={(e) => setDraft(e.currentTarget.value)} />;
+}
+```
+
+This keeps the browser URL in sync while avoiding one loader request per keystroke. The debounce interval should match the interaction. Search boxes often use 200 to 400 milliseconds. Slower controls can tolerate longer delays.
+
+If the loader query is expensive, debounce at the UI boundary and keep the server-side query unchanged until the value is committed.
+
+## Keep loader work bounded to the params that matter
+
+A loader can read the whole query string, but it should only derive behavior from the parameters that affect the result.
+
+This reduces accidental reload impact. It also prevents unrelated query changes from turning into database work.
+
+For example, if the route cares only about `q`, `sort`, and `page`, ignore every other query key:
+
+```ts
+import { json, type LoaderFunctionArgs } from "@remix-run/node";
+
+export async function loader({ request }: LoaderFunctionArgs) {
+  const url = new URL(request.url);
+
+  const q = url.searchParams.get("q") ?? "";
+  const sort = url.searchParams.get("sort") ?? "popular";
+  const page = Math.max(1, Number(url.searchParams.get("page") ?? "1"));
+
+  const items = await searchCatalog({ q, sort, page });
+
+  return json({
+    items,
+    q,
+    sort,
+    page,
+  });
+}
+
+async function searchCatalog(input: {
+  q: string;
+  sort: string;
+  page: number;
+}) {
+  return [];
+}
+```
+
+If a new param like `modal=open` gets added later for UI state, the loader stays unaffected because it never reads that key. The URL can still carry it, but the route does not pay for it.
+
+A stronger version is to validate the query with a schema and discard unknowns. That makes the contract explicit.
+
+```ts
+import { json, type LoaderFunctionArgs } from "@remix-run/node";
+import { z } from "zod";
+
+const QuerySchema = z.object({
+  q: z.string().optional().default(""),
+  sort: z.enum(["popular", "price", "rating"]).optional().default("popular"),
+  page: z.coerce.number().int().positive().optional().default(1),
+});
+
+export async function loader({ request }: LoaderFunctionArgs) {
+  const url = new URL(request.url);
+  const query = QuerySchema.parse(Object.fromEntries(url.searchParams));
+
+  const items = await searchCatalog(query);
+
+  return json({ items, query });
+}
+```
+
+This pattern makes it obvious which URL inputs affect server work.
+
+## Avoid accidental URL churn from object recreation
+
+`setSearchParams()` accepts a `URLSearchParams` instance or a plain object. Recreating the query string from scratch can drop unrelated keys if you are not careful.
+
+This is safer:
+
+```ts
+const next = new URLSearchParams(searchParams);
+next.set("page", "2");
+setSearchParams(next);
+```
+
+This is riskier when the route owns multiple params and the setter only writes one:
+
+```ts
+setSearchParams({ page: "2" });
+```
+
+The object form replaces the query entirely. That can remove `sort`, `q`, or any other active filters unless they are included every time. If the route has multiple independent controls, clone the existing params first.
+
+The same applies when removing a key. Use `delete` instead of setting an empty string when the absence of the key has meaning.
+
+```ts
+const next = new URLSearchParams(searchParams);
+next.delete("q");
+setSearchParams(next, { replace: true });
+```
+
+## Keep client-only state off the loader path
+
+Not every state change needs to become URL state. If a control does not affect what the server returns, keep it in React state.
+
+Use local state for:
+
+- the open state of dialogs
+- the selected row in a table
+- accordion expansion
+- draft values before submit
+- preview-only filters
+
+Use `useSearchParams()` only when the state must survive reloads, be shareable by URL, or drive the loader.
+
+That separation prevents unnecessary route reloads while preserving the benefits of URL-based state where it matters.
+
+## When you do want a reload, make it deliberate
+
+Sometimes the route should reload. Filter changes, pagination, and sort changes are valid loader inputs. In those cases, the update should be explicit and the loader should be cheap.
+
+A practical route design looks like this:
+
+- the URL contains only committed filters
+- draft input stays local until commit
+- debounced updates use `replace`
+- pagination and result-shaping filters live in the loader
+- irrelevant UI state stays out of the URL
+
+That makes loader reloads predictable rather than accidental.
+
+## Practical takeaway
+
+Prefer local React state for transient UI values, and use `useSearchParams()` only for committed state that should drive loader data or persist in the URL. When you do update search params, clone the current `URLSearchParams`, debounce rapid edits, use `{ replace: true }` for non-history-worthy changes, and make the loader depend only on the params that truly affect its result. That keeps Remix navigations intentional and prevents unnecessary re-runs from turning into repeated loader work.
