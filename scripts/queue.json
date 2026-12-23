@@ -2,19 +2,6 @@
     "generatedAt": "2026-12-20T22:55:35.459Z",
     "ideas": [
         {
-            "cell": "remix-query-param-reload::remix::search-param-state",
-            "title": "Remix Reloads the Route on `useSearchParams()` Changes Because the Loader Depends on the Query String",
-            "description": "Show how Remix treats search params as loader inputs and how to update URL state without unnecessary full reload behavior.",
-            "tags": [
-                "remix",
-                "search-params",
-                "routing",
-                "state"
-            ],
-            "angle": "Open with the route reload or loader re-run caused by a search param update. Explain that Remix keys loader requests by URL, so changing the query string is a navigation, not a local state mutation. Show how to separate UI state from loader-driven filters, debounce updates, use `replace` when appropriate, and keep loader work bounded to the params that truly matter.",
-            "slug": "remix-reloads-the-route-on-usesearchparams-changes-because-the-loader-depends-on-the-query-string"
-        },
-        {
             "cell": "react-native-ios-localized-font-name::react-native::asset-name-mismatch",
             "title": "React Native iOS Fails to Render a Custom Font When the PostScript Name Does Not Match the File Name",
             "description": "iOS can bundle the font file but still skip it if `fontFamily` uses the wrong PostScript name.",
@@ -96,18 +83,18 @@
     ],
     "drafted": [
         {
-            "cell": "astro-islands-client-only::astro::island-hydration-delay",
-            "title": "Astro Hydrates a Client Component Too Late and the Button Stays Inert After Page Load",
-            "description": "Explain why an Astro island may render HTML without immediate interactivity and how hydration directives control when client code starts.",
+            "cell": "remix-query-param-reload::remix::search-param-state",
+            "title": "Remix Reloads the Route on `useSearchParams()` Changes Because the Loader Depends on the Query String",
+            "description": "Show how Remix treats search params as loader inputs and how to update URL state without unnecessary full reload behavior.",
             "tags": [
-                "astro",
-                "hydration",
-                "islands",
-                "javascript"
+                "remix",
+                "search-params",
+                "routing",
+                "state"
             ],
-            "angle": "Open with the symptom of a rendered component that never becomes interactive at the expected time. Explain Astro's client directives, how `client:load`, `client:idle`, and `client:visible` change when the browser downloads and runs the island script, and why missing hydration or the wrong directive leaves static markup only. Show how to choose the right directive for interactive controls and how to confirm the island script is present in the page.",
-            "slug": "astro-hydrates-a-client-component-too-late-and-the-button-stays-inert-after-page-load",
-            "draftedAt": "2026-12-22T02:57:56.190Z"
+            "angle": "Open with the route reload or loader re-run caused by a search param update. Explain that Remix keys loader requests by URL, so changing the query string is a navigation, not a local state mutation. Show how to separate UI state from loader-driven filters, debounce updates, use `replace` when appropriate, and keep loader work bounded to the params that truly matter.",
+            "slug": "remix-reloads-the-route-on-usesearchparams-changes-because-the-loader-depends-on-the-query-string",
+            "draftedAt": "2026-12-23T01:54:12.976Z"
         }
     ]
 }
