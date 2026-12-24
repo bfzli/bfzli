@@ -2,19 +2,6 @@
     "generatedAt": "2026-12-20T22:55:35.459Z",
     "ideas": [
         {
-            "cell": "react-native-ios-localized-font-name::react-native::asset-name-mismatch",
-            "title": "React Native iOS Fails to Render a Custom Font When the PostScript Name Does Not Match the File Name",
-            "description": "iOS can bundle the font file but still skip it if `fontFamily` uses the wrong PostScript name.",
-            "tags": [
-                "react-native",
-                "ios",
-                "fonts",
-                "assets"
-            ],
-            "angle": "Explain why the font file can be present in the app bundle while `fontFamily` still fails on iOS. Cover the difference between the filename, the PostScript name, and the family name reported by the font itself, then show how to verify the correct value and wire it through `Info.plist` and `react-native.config.js`.",
-            "slug": "react-native-ios-fails-to-render-a-custom-font-when-the-postscript-name-does-not-match-the-file-name"
-        },
-        {
             "cell": "cloudflare-pages-git-link-project::cloudflare-pages::account-connection",
             "title": "Connect a Cloudflare Account to Pages Without the Project Staying Unlinked",
             "description": "A Pages project can stay disconnected from the right account and never receive deployments or preview builds.",
@@ -83,18 +70,18 @@
     ],
     "drafted": [
         {
-            "cell": "remix-query-param-reload::remix::search-param-state",
-            "title": "Remix Reloads the Route on `useSearchParams()` Changes Because the Loader Depends on the Query String",
-            "description": "Show how Remix treats search params as loader inputs and how to update URL state without unnecessary full reload behavior.",
+            "cell": "react-native-ios-localized-font-name::react-native::asset-name-mismatch",
+            "title": "React Native iOS Fails to Render a Custom Font When the PostScript Name Does Not Match the File Name",
+            "description": "iOS can bundle the font file but still skip it if `fontFamily` uses the wrong PostScript name.",
             "tags": [
-                "remix",
-                "search-params",
-                "routing",
-                "state"
+                "react-native",
+                "ios",
+                "fonts",
+                "assets"
             ],
-            "angle": "Open with the route reload or loader re-run caused by a search param update. Explain that Remix keys loader requests by URL, so changing the query string is a navigation, not a local state mutation. Show how to separate UI state from loader-driven filters, debounce updates, use `replace` when appropriate, and keep loader work bounded to the params that truly matter.",
-            "slug": "remix-reloads-the-route-on-usesearchparams-changes-because-the-loader-depends-on-the-query-string",
-            "draftedAt": "2026-12-23T01:54:12.976Z"
+            "angle": "Explain why the font file can be present in the app bundle while `fontFamily` still fails on iOS. Cover the difference between the filename, the PostScript name, and the family name reported by the font itself, then show how to verify the correct value and wire it through `Info.plist` and `react-native.config.js`.",
+            "slug": "react-native-ios-fails-to-render-a-custom-font-when-the-postscript-name-does-not-match-the-file-name",
+            "draftedAt": "2026-12-24T02:07:15.153Z"
         }
     ]
 }
