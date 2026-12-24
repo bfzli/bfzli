@@ -1,0 +1,318 @@
+---
+title: "React Native iOS Fails to Render a Custom Font When the PostScript Name Does Not Match the File Name"
+description: "iOS can bundle the font file but still skip it if `fontFamily` uses the wrong PostScript name."
+tags: ["react-native", "ios", "fonts", "assets"]
+date: Dec 24, 2026
+cell: "react-native-ios-localized-font-name::react-native::asset-name-mismatch"
+---
+
+iOS renders text with the system font instead of the custom font, and Xcode often logs `Unrecognized font family 'YourFontName'` or `fontFamily "YourFontName" is not a system font and is not available`. The font file can be present in the app bundle while `fontFamily` still fails because iOS does not resolve fonts by filename.
+
+## What the bundle can contain and what iOS actually uses
+
+A font file in the bundle is only the raw asset. iOS loads fonts by inspecting the metadata embedded in that file, not by using the file name as the display name.
+
+Three names matter:
+
+- **File name**: the actual resource, such as `Inter-Regular.ttf` or `MyFont-Bold.otf`
+- **Family name**: the font family reported by the font, such as `Inter` or `My Font`
+- **PostScript name**: the internal face name, such as `Inter-Regular` or `MyFont-Bold`
+
+React Native `Text` on iOS maps `fontFamily` to the font name Core Text can resolve. In practice, that name is often the font's **PostScript name**, not the file name. If you pass the filename or the wrong family string, the font file can still be embedded correctly, but `UIFont` lookup fails and iOS falls back to the default font.
+
+This is why the app bundle can look correct in Xcode while the text still renders in San Francisco.
+
+## Why the filename is not enough
+
+A font file may be named `Gilroy-Bold.ttf`, but the font metadata inside the file might report:
+
+- family: `Gilroy`
+- subfamily/style: `Bold`
+- PostScript name: `Gilroy-Bold`
+
+Or it may be more confusing:
+
+- file: `MyBrandFont.ttf`
+- family: `My Brand`
+- PostScript name: `MyBrandFont-Regular`
+
+The filename is a packaging detail. The font tables inside the file determine what iOS exposes to Core Text. If the metadata says `MyBrandFont-Regular`, then `fontFamily: 'MyBrandFont'` does not necessarily resolve unless that exact name is registered.
+
+On iOS, React Native ultimately asks UIKit for a font by name. If that name does not match one of the registered PostScript names, the font request fails even though the file exists under the app bundle.
+
+## How React Native wires fonts on iOS
+
+React Native iOS does not scan the bundle for every `.ttf` and guess the correct family name. The common setup is:
+
+1. Add font files to the project.
+2. List them in `Info.plist` under `UIAppFonts`.
+3. Rebuild the app so iOS registers them.
+4. Use the correct font name in `fontFamily`.
+
+The important distinction is that `Info.plist` registers **files**, while `fontFamily` must use the **font name** exposed by the file.
+
+If the file is in the bundle but not listed in `UIAppFonts`, iOS may not register it at all. If it is registered but the requested family string is wrong, iOS still won't use it.
+
+## Verifying the correct font name
+
+The safest way to avoid guessing is to inspect the font metadata directly.
+
+### Option 1: Use macOS Font Book
+
+Open the font file in Font Book and inspect the font details. The family and PostScript name are shown in the info pane.
+
+### Option 2: Use `otfinfo` or `fc-scan`
+
+If you have `lcdf-typetools`, `otfinfo` can print the names:
+
+```sh
+otfinfo -i assets/fonts/Inter-Regular.ttf
+```
+
+Typical output includes fields like:
+
+```text
+Family:              Inter
+Subfamily:           Regular
+Full name:            Inter Regular
+PostScript name:      Inter-Regular
+```
+
+For variable or OTF fonts, the output may differ, but the principle is the same: use the name the file reports, not the filename.
+
+If you prefer `fonttools`, `ttx` can dump name tables:
+
+```sh
+python -m fontTools.ttx -t name assets/fonts/Inter-Regular.ttf
+```
+
+Search the `name` table for:
+
+- Name ID 1: family
+- Name ID 4: full name
+- Name ID 6: PostScript name
+
+For React Native on iOS, the PostScript name is usually the safest value to try first.
+
+## Registering the font in `Info.plist`
+
+Add each font file to `UIAppFonts` exactly as it exists on disk.
+
+Example `Info.plist` fragment:
+
+```xml
+<key>UIAppFonts</key>
+<array>
+  <string>Inter-Regular.ttf</string>
+  <string>Inter-Bold.ttf</string>
+  <string>Inter-Italic.ttf</string>
+</array>
+```
+
+The paths are relative to the app bundle root, not the `ios/` folder in your repository. If the fonts are copied into the Xcode project under a subdirectory, the bundle entry still needs to reference the final resource name as packaged.
+
+If Xcode is managing the files through a folder reference, make sure the files are actually copied into the app target. A font listed in `Info.plist` but not included in the target will not register.
+
+## Wiring the fonts through `react-native.config.js`
+
+For React Native CLI projects, a `react-native.config.js` file can automate the asset linkage for fonts.
+
+Example:
+
+```js
+module.exports = {
+  project: {
+    ios: {},
+    android: {},
+  },
+  assets: ['./assets/fonts/'],
+};
+```
+
+Then run:
+
+```sh
+npx react-native-asset
+```
+
+This copies or links the font files into the native projects, depending on your React Native CLI version and project structure. In older setups, `npx react-native link` was used; current projects should use `react-native-asset` for assets.
+
+After linking, inspect the generated iOS project settings and confirm the files appear in the app target's build phases.
+
+If you prefer manual setup, the asset config still helps keep the font files organized in one place, but `Info.plist` remains the source of truth for iOS registration.
+
+## Using the correct name in `fontFamily`
+
+Once the font is registered, use the PostScript name or the exact font name reported by the font metadata.
+
+TypeScript example:
+
+```tsx
+import React from 'react';
+import { Text, View, StyleSheet } from 'react-native';
+
+export function Example() {
+  return (
+    <View>
+      <Text style={styles.title}>Custom font text</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  title: {
+    fontFamily: 'Inter-Regular',
+    fontSize: 20,
+  },
+});
+```
+
+If the metadata reports `PostScript name: Inter-Regular`, this works. If the font reports a family name of `Inter` but Core Text expects the face name, use the face name instead.
+
+For multiple styles, keep the mapping explicit:
+
+```tsx
+import { StyleSheet, Text, View } from 'react-native';
+
+export function TypographyDemo() {
+  return (
+    <View>
+      <Text style={styles.regular}>Regular</Text>
+      <Text style={styles.bold}>Bold</Text>
+      <Text style={styles.italic}>Italic</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  regular: {
+    fontFamily: 'Inter-Regular',
+    fontSize: 18,
+  },
+  bold: {
+    fontFamily: 'Inter-Bold',
+    fontSize: 18,
+  },
+  italic: {
+    fontFamily: 'Inter-Italic',
+    fontSize: 18,
+  },
+});
+```
+
+Do not assume `fontWeight: '700'` will select the right custom face on iOS. React Native and iOS may synthesize weight variations or fall back to system behavior if the family mapping is incomplete. Explicit font names are more predictable.
+
+## Checking what iOS registered
+
+If the app still falls back to the system font, inspect the registered fonts at runtime.
+
+You can log the available font families using `Font.getFamilyNames()` from `expo-font` in Expo, but for bare React Native the simplest check is to temporarily render with the suspected names and watch for the fallback warning in Xcode.
+
+Another native option is to add a small debug helper in Swift and print `UIFont.familyNames` and `UIFont.fontNames(forFamilyName:)`.
+
+Example debug code for an iOS native module or temporary app code:
+
+```swift
+import UIKit
+
+func logFonts() {
+    for family in UIFont.familyNames.sorted() {
+        let names = UIFont.fontNames(forFamilyName: family)
+        print("\(family): \(names)")
+    }
+}
+```
+
+If `Inter` appears but `Inter-Regular` does not, the name you need may be the family name. If `Inter-Regular` appears in the list, that is the exact name to use in `fontFamily`.
+
+## Common failure modes
+
+### Using the filename as the family name
+
+This fails when the filename and internal font name differ.
+
+Bad:
+
+```tsx
+<Text style={{ fontFamily: 'MyFont.ttf' }}>Hello</Text>
+```
+
+Better:
+
+```tsx
+<Text style={{ fontFamily: 'MyFont-Regular' }}>Hello</Text>
+```
+
+### Omitting the font from `UIAppFonts`
+
+The file exists in the repository but is not registered in the app bundle.
+
+Fix `Info.plist` so the file is listed under `UIAppFonts`, then rebuild the app.
+
+### Not rebuilding after changing font assets
+
+iOS caches build products aggressively. After changing `Info.plist` or font files, clean and rebuild the app.
+
+Use:
+
+```sh
+cd ios
+xcodebuild clean
+cd ..
+npx react-native run-ios
+```
+
+If the cache still holds stale resources, remove Derived Data:
+
+```sh
+rm -rf ~/Library/Developer/Xcode/DerivedData
+```
+
+### Using the wrong face from a font family
+
+Some fonts package multiple faces, and only one PostScript name maps to each face. The family may be `Source Sans 3`, while the usable names are `SourceSans3-Regular`, `SourceSans3-Semibold`, and so on.
+
+Check each file individually. Do not assume one family string covers every weight.
+
+## A repeatable verification workflow
+
+Use this sequence whenever a custom font does not render:
+
+1. Confirm the font file is present in the Xcode target and listed in `Info.plist` under `UIAppFonts`.
+2. Inspect the file with `otfinfo -i` or Font Book.
+3. Copy the exact `PostScript name` or registered family name.
+4. Use that value in `fontFamily`.
+5. Clean and rebuild the iOS app.
+6. Check Xcode logs for fallback warnings.
+
+For a project using React Native CLI, keep the font files in a dedicated directory and track them with `react-native.config.js`:
+
+```js
+module.exports = {
+  assets: ['./assets/fonts/'],
+};
+```
+
+Then make sure the iOS bundle registration matches the actual filenames:
+
+```xml
+<key>UIAppFonts</key>
+<array>
+  <string>Inter-Regular.ttf</string>
+  <string>Inter-Bold.ttf</string>
+</array>
+```
+
+And use the internal font name in styles:
+
+```tsx
+const styles = StyleSheet.create({
+  text: {
+    fontFamily: 'Inter-Regular',
+  },
+});
+```
+
+## Practical takeaway
+
+Prefer the font's `PostScript name` over the file name when setting `fontFamily` on iOS. Register the file in `Info.plist` with `UIAppFonts`, verify the font metadata with `otfinfo` or Font Book, and wire the asset path through `react-native.config.js` so the file is actually copied into the app. That combination prevents the common mismatch where the font bundle is correct but iOS still renders the default system font.
