@@ -1,0 +1,243 @@
+---
+title: "Connect a Cloudflare Account to Pages Without the Project Staying Unlinked"
+description: "A Pages project can stay disconnected from the right account and never receive deployments or preview builds."
+tags: ["cloudflare-pages", "deployment", "accounts", "git"]
+date: Dec 25, 2026
+cell: "cloudflare-pages-git-link-project::cloudflare-pages::account-connection"
+---
+
+A Cloudflare Pages project stays unlinked from the intended account or zone, and deploys never appear in the project. The dashboard shows no incoming Git builds, and the CLI eventually reports `Error: No Pages project found` or `No project named "<name>" in account "<account>"` when the project is resolved against the wrong account.
+
+## What Pages stores when a project is linked
+
+Cloudflare Pages does not treat a project as a floating name. It is associated with an account, and in some flows it is also associated with a zone-backed Git integration target. That association is what the dashboard and the CLI use to find deployments, preview builds, and repository connections.
+
+The important part is that there are two layers of identity involved:
+
+- the Cloudflare account you are authenticated against
+- the specific Pages project record inside that account
+
+If you are logged into the wrong account, the project lookup succeeds nowhere useful. If the project exists in the right account but the Git integration is attached to a different Pages project, pushes still do not produce deployments in the project you expect.
+
+The Pages API and dashboard both use the account context as the first selector. That is why a project name alone is not enough. The same project name can fail to resolve if the CLI token points at a different account, or if the repository was linked to a different project under the same account.
+
+## Confirm which account you are using
+
+Start by checking the Cloudflare account context before changing anything else.
+
+If you use the Wrangler CLI, verify the login and active account information:
+
+```bash
+npx wrangler whoami
+```
+
+Typical output includes the account name and the user or token identity. If more than one account exists under the same login, the `whoami` output does not always prove that the Pages project is in the correct account. For that, list the accounts and compare the target account ID.
+
+```bash
+npx wrangler accounts list
+```
+
+If you are using a named API token in CI, inspect the environment variables that select the account:
+
+```bash
+echo "$CLOUDFLARE_ACCOUNT_ID"
+echo "$CLOUDFLARE_API_TOKEN"
+```
+
+`CLOUDFLARE_ACCOUNT_ID` must match the Pages account that owns the project. A valid token without the correct account ID still points the CLI at the wrong place.
+
+You can also confirm the account in the dashboard. In Cloudflare, the account switcher in the upper left determines which account context the Pages UI is showing. The same project name can exist under another account, so make sure the account label in the UI matches the one you expect before you inspect Pages.
+
+## Why the project remains unlinked
+
+A Pages project remains unlinked when one of these conditions is true:
+
+- the CLI authenticated against the wrong account
+- the project was created in a different account
+- the Git repository was connected to a different Pages project
+- the Git provider authorization was removed or expired
+- a zone-scoped setup points at the wrong zone or the wrong project name
+
+Pages keys the link by project identity, not by repository alone. The repository integration tells Cloudflare which repo to watch, but the deployment target is still the specific Pages project inside the selected account.
+
+That distinction matters when a repository is reused. If the same repository is connected to a second Pages project, only the project that owns the integration receives builds. The other one appears idle even though the GitHub or GitLab webhook is firing.
+
+## Re-link the project from the dashboard
+
+If the project shows as disconnected or is attached to the wrong repository, re-link it in the dashboard first. The dashboard is the most direct way to reattach the Git provider authorization and confirm the project target.
+
+Open the Pages project in the correct Cloudflare account, then check these areas:
+
+- **Settings**
+- **Git**
+- **Repository connection**
+- **Production branch**
+
+The project should show the intended Git provider, repository, and branch. If it does not, disconnect the integration and attach the correct repository again.
+
+The exact UI flow varies by provider, but the mechanism is the same. Cloudflare stores a project-to-repository association plus the metadata needed to receive webhook events. Reconnecting rewrites that association for the selected Pages project.
+
+After reconnecting, verify that the project page shows recent deployment activity. A healthy project has visible deployment records, even if they failed. A completely unlinked project often has no deployments at all.
+
+## Re-link from the CLI with the correct account context
+
+The CLI uses the active account to create or update Pages project metadata. If the account is wrong, the command can succeed while updating the wrong project, or fail because the project name does not exist in that account.
+
+Authenticate explicitly before running any Pages command:
+
+```bash
+npx wrangler login
+```
+
+Then confirm the active account:
+
+```bash
+npx wrangler whoami
+```
+
+If you need to operate non-interactively, use a token and set the account ID explicitly:
+
+```bash
+export CLOUDFLARE_ACCOUNT_ID="your-account-id"
+export CLOUDFLARE_API_TOKEN="your-api-token"
+```
+
+Then inspect the project list in that account:
+
+```bash
+npx wrangler pages project list
+```
+
+If the target project is missing, it is not linked in that account. Create or reattach it in the correct account rather than trying to force a deploy into the wrong one.
+
+To deploy directly to the intended project, use the exact project name:
+
+```bash
+npx wrangler pages deploy ./dist --project-name=my-pages-project
+```
+
+If this command reports `Error: No Pages project found`, the usual causes are:
+
+- `CLOUDFLARE_ACCOUNT_ID` points to the wrong account
+- the project name is wrong
+- the project exists but under another account
+- the token lacks Pages permissions
+
+That error is not a deployment problem. It is a lookup problem. The CLI cannot resolve the project identity in the selected account.
+
+## Recreate the project link when the dashboard and CLI disagree
+
+Sometimes the dashboard shows one repository and the CLI targets another. That means the account has at least one stale Pages project record or an outdated Git integration.
+
+Use the project name and account ID together to inspect the project state. The Pages API supports account-scoped listing and detail lookups, which is exactly why the account ID must be correct.
+
+A direct API request is useful for confirming whether the project exists where the CLI thinks it does:
+
+```bash
+curl -sS \
+  -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects"
+```
+
+If the output does not include the expected project, the project is not linked in that account.
+
+If the project exists but the repository is wrong, disconnect and reconnect the Git integration from the dashboard for that exact project. If the project was created from the CLI under a different account, create a new project in the correct account and move the deployment target there rather than trying to reuse the stale one.
+
+## Check that the Git integration is attached to the intended Pages project
+
+A repository connection does not mean the repository is attached to the project you are looking at. The same GitHub app or GitLab integration can authorize multiple projects, and Pages routes webhook events by project association.
+
+In the dashboard, open the project and inspect the Git section. Confirm all of the following:
+
+- the provider is correct, such as GitHub or GitLab
+- the repository owner and name match exactly
+- the production branch matches the branch that should trigger deployments
+- preview deployments are enabled if you expect them
+
+If preview builds are missing, the branch filter is a common cause. Pages only creates preview deployments for branches and pull requests that satisfy the repository settings and provider permissions.
+
+The deployment list is the simplest verification point. After a push to the configured branch, a healthy project shows a new deployment entry. If the repository is correct but the project list stays empty, the webhook or project association is wrong.
+
+## Verify webhook and provider authorization
+
+A Pages project can look linked in the dashboard while the provider authorization is broken. In that case, Cloudflare still shows the repository reference, but it cannot receive events from GitHub or GitLab.
+
+For GitHub, check that the Cloudflare Pages app still has access to the repository. In GitHub, repository access for installed apps can be narrowed after the original setup. If the app no longer has the repo selected, the project stops receiving pushes.
+
+For GitLab, check that the OAuth or project authorization used by Cloudflare Pages is still valid for the repo you want.
+
+The practical sign of this problem is that manual deploys via the CLI work, but Git pushes never create deployments. That split indicates that the Pages project itself is valid, but the provider webhook path is broken.
+
+## Use the project name and account ID together in automation
+
+CI systems should never rely on implicit account selection. A pipeline that uses Pages deploys should pin the account and project explicitly.
+
+A minimal `package.json` example looks like this:
+
+```json
+{
+  "scripts": {
+    "deploy:pages": "wrangler pages deploy ./dist --project-name=my-pages-project"
+  }
+}
+```
+
+And a CI job should provide the account ID explicitly:
+
+```yaml
+name: deploy
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci
+      - run: npm run build
+      - run: npx wrangler pages deploy ./dist --project-name=my-pages-project
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+```
+
+This avoids account drift. The deployment target remains stable even if someone logs into another Cloudflare account locally.
+
+## Common error strings and what they mean
+
+The exact wording varies by CLI version, but a few errors point to the same root cause.
+
+`Error: No Pages project found` usually means the account ID or project name does not match the current account.
+
+`No project named "<name>" in account "<account>"` means the lookup succeeded against the selected account, but the project is not there.
+
+`Authorization error` or `Permission denied` during Pages operations often means the token lacks the scopes needed for Pages or account reads.
+
+A project that exists in the dashboard but does not receive preview builds after Git pushes usually means the repository is linked to a different Pages project, or the Git provider no longer grants access.
+
+## Verification checklist
+
+Run these checks in order:
+
+```bash
+npx wrangler whoami
+npx wrangler accounts list
+npx wrangler pages project list
+```
+
+Then confirm in the dashboard:
+
+- the selected Cloudflare account is correct
+- the Pages project appears in that account
+- the project shows the expected Git repository
+- the production branch matches the branch you push to
+- a recent deployment exists after a test push
+
+If any of those checks fail, the problem is the association, not the build output.
+
+## Practical takeaway
+
+Prefer fixing the account and project association in the dashboard first, then verify the same account ID in the CLI with `CLOUDFLARE_ACCOUNT_ID`. That is the most reliable path because Pages stores the project link at the account level, and a wrong account causes every later step to point at the wrong project. After that, confirm the Git integration on the exact Pages project, not just the repository authorization. Keeping the account ID explicit in CI is the main way to prevent the project from staying unlinked.
