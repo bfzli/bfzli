@@ -2,19 +2,6 @@
     "generatedAt": "2026-12-20T22:55:35.459Z",
     "ideas": [
         {
-            "cell": "cloudflare-pages-git-link-project::cloudflare-pages::account-connection",
-            "title": "Connect a Cloudflare Account to Pages Without the Project Staying Unlinked",
-            "description": "A Pages project can stay disconnected from the right account and never receive deployments or preview builds.",
-            "tags": [
-                "cloudflare-pages",
-                "deployment",
-                "accounts",
-                "git"
-            ],
-            "angle": "Explain the account and project association that Pages stores in the dashboard and CLI flow. Cover how to confirm the account you are logged into, re-link the project to the correct account or zone, and verify that the Git integration is attached to the intended Pages project.",
-            "slug": "connect-a-cloudflare-account-to-pages-without-the-project-staying-unlinked"
-        },
-        {
             "cell": "remix-hydration-loader-redirect::remix::server-client-branching",
             "title": "Remix Hydrates Different Markup When a Loader Branches on `window` or `document`",
             "description": "Server and client render different HTML when route code branches on browser globals during initial render.",
@@ -70,18 +57,18 @@
     ],
     "drafted": [
         {
-            "cell": "react-native-ios-localized-font-name::react-native::asset-name-mismatch",
-            "title": "React Native iOS Fails to Render a Custom Font When the PostScript Name Does Not Match the File Name",
-            "description": "iOS can bundle the font file but still skip it if `fontFamily` uses the wrong PostScript name.",
+            "cell": "cloudflare-pages-git-link-project::cloudflare-pages::account-connection",
+            "title": "Connect a Cloudflare Account to Pages Without the Project Staying Unlinked",
+            "description": "A Pages project can stay disconnected from the right account and never receive deployments or preview builds.",
             "tags": [
-                "react-native",
-                "ios",
-                "fonts",
-                "assets"
+                "cloudflare-pages",
+                "deployment",
+                "accounts",
+                "git"
             ],
-            "angle": "Explain why the font file can be present in the app bundle while `fontFamily` still fails on iOS. Cover the difference between the filename, the PostScript name, and the family name reported by the font itself, then show how to verify the correct value and wire it through `Info.plist` and `react-native.config.js`.",
-            "slug": "react-native-ios-fails-to-render-a-custom-font-when-the-postscript-name-does-not-match-the-file-name",
-            "draftedAt": "2026-12-24T02:07:15.153Z"
+            "angle": "Explain the account and project association that Pages stores in the dashboard and CLI flow. Cover how to confirm the account you are logged into, re-link the project to the correct account or zone, and verify that the Git integration is attached to the intended Pages project.",
+            "slug": "connect-a-cloudflare-account-to-pages-without-the-project-staying-unlinked",
+            "draftedAt": "2026-12-25T02:01:33.570Z"
         }
     ]
 }
