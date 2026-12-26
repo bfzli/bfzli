@@ -2,19 +2,6 @@
     "generatedAt": "2026-12-20T22:55:35.459Z",
     "ideas": [
         {
-            "cell": "remix-hydration-loader-redirect::remix::server-client-branching",
-            "title": "Remix Hydrates Different Markup When a Loader Branches on `window` or `document`",
-            "description": "Server and client render different HTML when route code branches on browser globals during initial render.",
-            "tags": [
-                "remix",
-                "hydration",
-                "ssr",
-                "react"
-            ],
-            "angle": "Explain why loader data and render logic must produce the same first-pass markup on the server and the client. Show how browser-only checks in shared components create divergent HTML, then fix it by moving client-only work into `useEffect`, `client-only` boundaries, or separate routes.",
-            "slug": "remix-hydrates-different-markup-when-a-loader-branches-on-window-or-document"
-        },
-        {
             "cell": "astro-scripts-hydrate-after-domcontentloaded::astro::late-hydration",
             "title": "Astro Fails to Hydrate a Component When the Client Script Runs After the DOM Changes",
             "description": "A hydrated island can miss its target if the DOM is replaced or moved before Astro attaches the client script.",
@@ -57,18 +44,18 @@
     ],
     "drafted": [
         {
-            "cell": "cloudflare-pages-git-link-project::cloudflare-pages::account-connection",
-            "title": "Connect a Cloudflare Account to Pages Without the Project Staying Unlinked",
-            "description": "A Pages project can stay disconnected from the right account and never receive deployments or preview builds.",
+            "cell": "remix-hydration-loader-redirect::remix::server-client-branching",
+            "title": "Remix Hydrates Different Markup When a Loader Branches on `window` or `document`",
+            "description": "Server and client render different HTML when route code branches on browser globals during initial render.",
             "tags": [
-                "cloudflare-pages",
-                "deployment",
-                "accounts",
-                "git"
+                "remix",
+                "hydration",
+                "ssr",
+                "react"
             ],
-            "angle": "Explain the account and project association that Pages stores in the dashboard and CLI flow. Cover how to confirm the account you are logged into, re-link the project to the correct account or zone, and verify that the Git integration is attached to the intended Pages project.",
-            "slug": "connect-a-cloudflare-account-to-pages-without-the-project-staying-unlinked",
-            "draftedAt": "2026-12-25T02:01:33.570Z"
+            "angle": "Explain why loader data and render logic must produce the same first-pass markup on the server and the client. Show how browser-only checks in shared components create divergent HTML, then fix it by moving client-only work into `useEffect`, `client-only` boundaries, or separate routes.",
+            "slug": "remix-hydrates-different-markup-when-a-loader-branches-on-window-or-document",
+            "draftedAt": "2026-12-26T01:57:36.124Z"
         }
     ]
 }
