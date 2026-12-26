@@ -1,0 +1,373 @@
+---
+title: "Remix Hydrates Different Markup When a Loader Branches on `window` or `document`"
+description: "Server and client render different HTML when route code branches on browser globals during initial render."
+tags: ["remix", "hydration", "ssr", "react"]
+date: Dec 26, 2026
+cell: "remix-hydration-loader-redirect::remix::server-client-branching"
+---
+
+`Hydration failed because the initial UI does not match what was rendered on the server.` occurs during Remix client hydration when the server-rendered HTML differs from the first client render for the same route.
+
+## Why this happens
+
+Remix renders route modules twice for the initial request path:
+
+1. On the server, during document render.
+2. On the client, during hydration.
+
+For hydration to succeed, the first render on both sides must produce the same markup. The loader result is part of that contract. So is any render logic that depends on props, loader data, or other deterministic inputs.
+
+Problems start when shared route code branches on browser-only globals such as `window`, `document`, `localStorage`, `matchMedia`, or `navigator` during render. Those values exist only in the browser. On the server, they are absent, so the component produces different HTML. On the client, the browser branch runs immediately on the first render, so React compares two different trees and reports a hydration mismatch.
+
+The mismatch is not limited to a visible text change. A different element tree, different attributes, different conditional children, or a different list shape can all break hydration.
+
+## The first-pass markup must match
+
+The key rule is simple: the server render and the client’s first render must generate the same HTML for the same URL.
+
+That means:
+
+- `loader` data must be serializable and stable.
+- Render logic must avoid reading browser-only state on the first render.
+- Any UI that depends on browser state must be deferred until after hydration, or isolated so it does not affect the server markup.
+
+This matters because Remix embeds loader data into the document and uses it on the client to bootstrap the route tree. If the route component renders different markup from that data depending on `window` or `document`, then the browser sees a different tree than the server emitted.
+
+## A minimal mismatch
+
+A shared component that branches on `window` during render is enough to cause the error.
+
+```tsx
+// app/routes/_index.tsx
+import { json, type LoaderFunctionArgs } from "@remix-run/node";
+import { useLoaderData } from "@remix-run/react";
+
+export async function loader({ request }: LoaderFunctionArgs) {
+  const userAgent = request.headers.get("user-agent") ?? "";
+  return json({ userAgent });
+}
+
+export default function IndexRoute() {
+  const { userAgent } = useLoaderData<typeof loader>();
+
+  return (
+    <main>
+      <h1>Home</h1>
+      <BrowserOnlyBanner userAgent={userAgent} />
+    </main>
+  );
+}
+
+function BrowserOnlyBanner({ userAgent }: { userAgent: string }) {
+  const isMobile = typeof window !== "undefined" && window.innerWidth < 768;
+
+  return (
+    <section>
+      {isMobile ? <p>Mobile layout</p> : <p>Desktop layout</p>}
+      <p>{userAgent}</p>
+    </section>
+  );
+}
+```
+
+On the server, `typeof window !== "undefined"` is `false`, so the server emits `Desktop layout`. On the client, if the viewport is narrow, the first render emits `Mobile layout`. React hydrates against a different tree and throws:
+
+`Hydration failed because the initial UI does not match what was rendered on the server.`
+
+The same issue appears with `document.body`, `localStorage.getItem(...)`, `matchMedia(...)`, or `navigator.language` when they are read during render.
+
+## Why loader data is not the problem by itself
+
+Loader data is not inherently unsafe. The problem is using browser-only checks to reinterpret that data differently on each side.
+
+A loader can return device-independent data safely:
+
+```tsx
+// app/routes/products.tsx
+import { json, type LoaderFunctionArgs } from "@remix-run/node";
+import { useLoaderData } from "@remix-run/react";
+
+export async function loader({ request }: LoaderFunctionArgs) {
+  const url = new URL(request.url);
+
+  return json({
+    featured: url.searchParams.get("featured") === "1",
+  });
+}
+
+export default function ProductsRoute() {
+  const { featured } = useLoaderData<typeof loader>();
+
+  return (
+    <section>
+      <h1>Products</h1>
+      {featured ? <FeaturedProducts /> : <AllProducts />}
+    </section>
+  );
+}
+
+function FeaturedProducts() {
+  return <p>Featured products</p>;
+}
+
+function AllProducts() {
+  return <p>All products</p>;
+}
+```
+
+This is fine because `featured` is derived from the request URL, which is identical on the server and on the first client render for that request.
+
+The mismatch happens when the render path adds a second, browser-only decision:
+
+```tsx
+export default function ProductsRoute() {
+  const { featured } = useLoaderData<typeof loader>();
+  const prefersCompact = window.matchMedia("(max-width: 600px)").matches;
+
+  return (
+    <section>
+      <h1>Products</h1>
+      {featured && prefersCompact ? <FeaturedProducts /> : <AllProducts />}
+    </section>
+  );
+}
+```
+
+Now the shape of the first render depends on viewport width. That is not available on the server, so the HTML diverges.
+
+## Mechanism of the mismatch
+
+Hydration compares the server DOM to the client render output. The initial client render is not a patch step. It is expected to reproduce the same structure already in the DOM.
+
+A mismatch can happen in several ways:
+
+- Text content differs.
+- An element is conditionally included on one side only.
+- A wrapper element is added or removed.
+- Attributes differ, such as `className`, `aria-*`, or `data-*`.
+- The order of children differs.
+
+For example, this also fails:
+
+```tsx
+function Nav() {
+  const links = typeof document === "undefined"
+    ? ["Home", "About"]
+    : ["Home", "About", "Dashboard"];
+
+  return (
+    <nav>
+      {links.map((label) => (
+        <a key={label} href={`/${label.toLowerCase()}`}>
+          {label}
+        </a>
+      ))}
+    </nav>
+  );
+}
+```
+
+The server renders two links. The client renders three links. React cannot reconcile that as a clean hydration.
+
+## Fix 1: move browser-only work into `useEffect`
+
+If the browser-dependent value is only needed after mount, keep the first render deterministic and update after hydration with `useEffect`.
+
+```tsx
+import { useEffect, useState } from "react";
+
+function BrowserOnlyBanner() {
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    const update = () => setIsMobile(window.innerWidth < 768);
+    update();
+
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+
+  return <p>{isMobile ? "Mobile layout" : "Desktop layout"}</p>;
+}
+```
+
+This works because:
+
+- The server render uses the initial state `false`.
+- The client’s first render also uses `false`.
+- After hydration, `useEffect` runs and updates the UI.
+
+That avoids the initial markup mismatch. The tradeoff is a brief post-hydration update, which is usually acceptable for purely presentational browser state.
+
+Do not use `useLayoutEffect` to fix SSR mismatches. It still runs only on the client, and it does not change the need for identical first-pass markup.
+
+## Fix 2: isolate client-only UI behind a client-only boundary
+
+If the component cannot produce meaningful server HTML without browser APIs, isolate it so it renders only on the client.
+
+In Remix, one option is the `ClientOnly` component from `remix-utils`. Install it with:
+
+```bash
+npm install remix-utils
+```
+
+Then use it like this:
+
+```tsx
+import { ClientOnly } from "remix-utils/client-only";
+
+export default function Page() {
+  return (
+    <main>
+      <h1>Dashboard</h1>
+      <ClientOnly fallback={<p>Loading dashboard widgets...</p>}>
+        {() => <BrowserWidget />}
+      </ClientOnly>
+    </main>
+  );
+}
+
+function BrowserWidget() {
+  const collapsed = window.localStorage.getItem("sidebar") === "collapsed";
+
+  return <aside>{collapsed ? "Collapsed" : "Expanded"}</aside>;
+}
+```
+
+The server renders only the fallback. The client hydrates that fallback, then replaces it with the client-only widget after mount.
+
+This pattern is appropriate when the browser-specific UI is non-essential or should not appear in the server HTML.
+
+If you use this pattern, make sure the fallback itself is stable and matches on both sides. Do not make the fallback conditional on browser state.
+
+## Fix 3: split browser-specific behavior into separate routes or route modules
+
+Sometimes the cleanest solution is to move browser-dependent behavior out of shared route code entirely.
+
+For example, if a route has both server-friendly and browser-only variants, split the variant into a child route or a separate component loaded only where needed.
+
+```tsx
+// app/routes/settings.tsx
+import { Outlet } from "@remix-run/react";
+
+export default function SettingsRoute() {
+  return (
+    <main>
+      <h1>Settings</h1>
+      <Outlet />
+    </main>
+  );
+}
+```
+
+```tsx
+// app/routes/settings.profile.tsx
+export default function ProfileSettings() {
+  return <p>Profile settings can render on the server.</p>;
+}
+```
+
+```tsx
+// app/routes/settings.preview.client.tsx
+export default function PreviewSettings() {
+  const theme = window.localStorage.getItem("theme") ?? "system";
+  return <p>Preview uses {theme}</p>;
+}
+```
+
+With this structure, server-safe routes stay server-safe, and browser-only code is constrained to the route that needs it. This reduces the chance that a helper component shared across routes will accidentally introduce a browser-only branch into the initial render path.
+
+If your project uses a `.client.tsx` convention or a client-only wrapper convention, keep browser-specific modules in those boundaries instead of importing them into shared components.
+
+## Common failure patterns
+
+Several patterns frequently produce this error.
+
+### Reading `localStorage` during render
+
+```tsx
+function ThemeBadge() {
+  const theme = window.localStorage.getItem("theme") ?? "light";
+  return <span>{theme}</span>;
+}
+```
+
+Use `useEffect` or a client-only boundary.
+
+### Branching on `matchMedia` during render
+
+```tsx
+function Layout() {
+  const compact = window.matchMedia("(max-width: 600px)").matches;
+  return compact ? <CompactNav /> : <WideNav />;
+}
+```
+
+Render a stable shell first, then update after mount.
+
+### Using `document` to choose markup
+
+```tsx
+function PortalLikeThing() {
+  return document.body ? <div>Attached</div> : null;
+}
+```
+
+If the presence of the element matters to the initial HTML, this is a mismatch risk.
+
+### Rendering different lists from browser-only state
+
+```tsx
+function Menu() {
+  const items = window.innerWidth < 700 ? ["A", "B"] : ["A", "B", "C"];
+  return (
+    <ul>
+      {items.map((item) => (
+        <li key={item}>{item}</li>
+      ))}
+    </ul>
+  );
+}
+```
+
+The list length must be deterministic on the first pass.
+
+## Verifying the fix
+
+You can reproduce and validate the behavior with a production build.
+
+```bash
+npm run build
+npm run start
+```
+
+Then load the page in a browser and inspect the console for hydration warnings. In React 18 and Remix, the browser console typically includes the hydration failure message along with a component stack.
+
+For route code that branches on browser globals, inspect the rendered HTML in the server response and compare it to the client DOM after hydration. Any difference in tag structure, child count, or text content is enough to trigger the mismatch.
+
+If the mismatch is subtle, log the first render inputs on both sides. For example:
+
+```tsx
+export default function Example() {
+  const initial = {
+    hasWindow: typeof window !== "undefined",
+  };
+
+  return <pre>{JSON.stringify(initial)}</pre>;
+}
+```
+
+That code itself is not a final fix, but it helps confirm whether a render path depends on a browser-only global.
+
+## Keeping the problem out of shared code
+
+Shared route components should not decide markup from browser-only state during render. The safer patterns are:
+
+- derive first-pass UI only from loader data, params, and static props;
+- move browser-only reads into `useEffect`;
+- use `ClientOnly` or a similar client-only boundary for UI that cannot render on the server;
+- split browser-dependent features into separate route modules when the distinction is structural.
+
+Prefer `useEffect` when the server can render a stable placeholder and the browser state only improves the UI after hydration. Prefer a client-only boundary when the element has no meaningful server representation. Prefer separate routes when the server and client concerns are genuinely different parts of the application.
+
+The rule stays the same in all three cases: the server HTML and the client’s first render must match exactly.
