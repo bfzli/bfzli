@@ -1,0 +1,317 @@
+---
+title: "Astro Fails to Hydrate a Component When the Client Script Runs After the DOM Changes"
+description: "A hydrated island can miss its target if the DOM is replaced or moved before Astro attaches the client script."
+tags: ["astro", "hydration", "islands", "javascript"]
+date: Dec 27, 2026
+cell: "astro-scripts-hydrate-after-domcontentloaded::astro::late-hydration"
+---
+
+`Hydration failed because the initial UI does not match what was rendered on the server` breaks in the browser when Astro tries to attach a client script to an island whose SSR markup is no longer in the same place, with the same structure, as the server output.
+
+## What Astro hydrates
+
+Astro server-renders components into static HTML, then ships a small client script for any component marked with a hydration directive such as `client:load`, `client:idle`, or `client:visible`. During hydration, the browser runtime looks for the exact DOM nodes that correspond to the SSR output and attaches event listeners and reactive state to those nodes.
+
+That attachment is structural, not semantic. Astro does not “find the component” by intent. It hydrates a specific rendered subtree. If another script replaces that subtree, moves it into a different parent, or changes the markup before Astro’s client code runs, the hydration target can disappear or stop matching.
+
+The result is usually one of these failures:
+
+- React, Preact, or Vue reports a hydration mismatch.
+- Astro’s island fails to mount because the placeholder element is gone.
+- The browser console shows that the expected DOM node was not found or the rendered HTML does not match the client render.
+
+The exact message depends on the framework and adapter, but the root cause is the same: the SSR DOM and the client-side DOM are no longer aligned at hydration time.
+
+## How Astro chooses the hydration target
+
+An Astro island is emitted as server HTML plus metadata for the client runtime. For example, a component such as this:
+
+```astro
+---
+import Counter from "../components/Counter.jsx";
+---
+
+<Counter client:load count={0} />
+```
+
+might produce HTML similar to this shape in the final page:
+
+```html
+<div class="astro-island" data-astro-cid-abc123>
+  <button>0</button>
+</div>
+<script type="module" src="/_astro/Counter.abc123.js"></script>
+```
+
+The exact markup varies by framework and build output, but the important part is the same: Astro expects that container to remain present until the island runtime runs. The runtime then uses the SSR markup as the starting point for hydration.
+
+If the DOM is mutated before that script executes, Astro can no longer guarantee that the SSR output is still available.
+
+Typical mutations that break hydration targets include:
+
+- replacing `innerHTML` on a parent container,
+- moving the island into a new parent node,
+- removing siblings that change the client framework’s expected layout,
+- reordering list items before the framework hydrates them,
+- rendering a different tree from the one produced on the server.
+
+This is especially likely when a third-party script runs early, or when the page contains a separate client app that touches the same DOM subtree.
+
+## Why DOM mutation breaks attachment
+
+Hydration depends on identity and order.
+
+A client framework usually walks the existing DOM and matches it against the virtual tree it would render. If the server output was:
+
+```html
+<ul>
+  <li>A</li>
+  <li>B</li>
+</ul>
+```
+
+and some script turns it into:
+
+```html
+<ul>
+  <li>B</li>
+  <li>A</li>
+</ul>
+```
+
+before hydration, then the DOM nodes still exist, but the order no longer matches. If the island contains more complex nodes, the mismatch can cascade into a full hydration failure.
+
+A harder failure occurs when the target node is replaced entirely:
+
+```js
+const target = document.querySelector("[data-astro-cid-abc123]");
+if (target) {
+  target.outerHTML = "<div id='replacement'></div>";
+}
+```
+
+At that point, Astro’s hydration runtime may still try to attach to the original island, but the node it was supposed to hydrate is gone.
+
+This is why “client script runs after the DOM changes” is not just a timing issue. It is a structural integrity issue. The client script is not merely late; it is arriving to a different DOM than the one generated on the server.
+
+## `client:load`, `client:idle`, and `client:visible`
+
+Astro provides three common hydration timing directives that affect when the client bundle runs.
+
+### `client:load`
+
+`client:load` loads and hydrates as soon as the page has finished parsing and the browser can run the module. It is the earliest of the three common directives.
+
+Use it when the island must be interactive immediately. Because it runs early, it reduces the window during which other scripts can mutate the target before hydration. It does not eliminate the risk, though. Any synchronous script in the page head or body can still mutate the DOM before the module executes.
+
+Example:
+
+```astro
+<MyWidget client:load />
+```
+
+### `client:idle`
+
+`client:idle` defers hydration until the browser is idle, typically via `requestIdleCallback` with a fallback timeout. This improves initial responsiveness, but it also expands the time in which other code can alter the DOM.
+
+Use it for non-critical interaction. If a parent script manipulates the DOM during startup, `client:idle` can make the mismatch more likely, not less.
+
+Example:
+
+```astro
+<MyWidget client:idle />
+```
+
+### `client:visible`
+
+`client:visible` waits until the island enters the viewport, usually using `IntersectionObserver`. The component can sit unhydrated for a long time, which means more opportunity for the surrounding DOM to change.
+
+Use it for below-the-fold content. If the island is inside a list, accordion, tab panel, or other structure that may re-render before the element becomes visible, this directive is the most sensitive to DOM churn.
+
+Example:
+
+```astro
+<MyWidget client:visible />
+```
+
+## A minimal failure case
+
+A stable SSR island can fail if a script rewrites its container before hydration.
+
+```astro
+---
+import SearchBox from "../components/SearchBox.jsx";
+---
+
+<div id="shell">
+  <SearchBox client:idle />
+</div>
+
+<script>
+  const shell = document.getElementById("shell");
+  if (shell) {
+    shell.innerHTML = "<p>Loading...</p>";
+  }
+</script>
+```
+
+That `innerHTML` assignment removes the server-rendered markup that Astro expected to hydrate. If `SearchBox` rendered an input and button on the server, the client runtime no longer sees them.
+
+A more subtle variant is reparenting:
+
+```js
+const island = document.querySelector("[data-astro-cid-abc123]");
+const newParent = document.getElementById("other");
+if (island && newParent) {
+  newParent.appendChild(island);
+}
+```
+
+This preserves the element, but not the tree position or sibling context. A framework that expects a specific subtree may still fail to hydrate cleanly.
+
+## Keeping the server markup stable
+
+The primary fix is to prevent any DOM mutation around the island until hydration completes.
+
+If you control the script that mutates the page, move that logic so it runs after hydration, or move it outside the island’s container.
+
+Prefer these patterns:
+
+- let Astro own the island subtree,
+- mutate only a sibling container, not the island root,
+- delay DOM changes until after the component has mounted,
+- avoid `innerHTML` on any ancestor that contains an island,
+- avoid client-side re-rendering of SSR content before hydration.
+
+A practical approach is to place dynamic chrome around the island, not over it:
+
+```astro
+---
+import SearchBox from "../components/SearchBox.jsx";
+---
+
+<div class="page-shell">
+  <div id="status"></div>
+  <SearchBox client:load />
+</div>
+
+<script>
+  const status = document.getElementById("status");
+  if (status) {
+    status.textContent = "Ready";
+  }
+</script>
+```
+
+Here the script updates a separate node. The island stays intact.
+
+## Prefer a mounted client effect for DOM changes
+
+If the mutation must happen in the same component tree, move it into the framework component itself so it runs after mount, not before hydration.
+
+For React, use `useEffect`:
+
+```tsx
+import { useEffect, useState } from "react";
+
+export default function SearchBox() {
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    setReady(true);
+  }, []);
+
+  return (
+    <div>
+      <input type="search" placeholder="Search" />
+      {ready ? <p>Client ready</p> : null}
+    </div>
+  );
+}
+```
+
+This keeps the SSR markup stable. The first client render matches the server render, and the extra UI appears only after hydration.
+
+For DOM work outside React, wait until `astro:page-load` or a framework mount hook if the code belongs to the hydrated island rather than the surrounding document.
+
+## Preserve node identity in lists and conditional trees
+
+Hydration mismatches often come from unstable lists or conditionals.
+
+If the server renders one order and the client renders another, hydration breaks. In React and Preact, always use stable keys derived from data, not array indexes, when the order can change.
+
+```tsx
+export function Menu({ items }: { items: { id: string; label: string }[] }) {
+  return (
+    <ul>
+      {items.map((item) => (
+        <li key={item.id}>{item.label}</li>
+      ))}
+    </ul>
+  );
+}
+```
+
+Avoid rendering different element types between SSR and the first client pass.
+
+Bad:
+
+```tsx
+export function Panel({ open }: { open: boolean }) {
+  return open ? <section>Open</section> : <div>Closed</div>;
+}
+```
+
+If `open` can differ between server and client before hydration, the DOM shape changes. Make the initial state deterministic, or delay the client-only branch until after mount.
+
+## Be careful with third-party scripts
+
+Any script that touches the document before hydration can break an island. This includes analytics snippets, tag managers, chat widgets, and ad scripts.
+
+If you must load external code, isolate it from hydrated content.
+
+Use one of these strategies:
+
+- load third-party code after the island hydrates,
+- mount it in a separate container outside the island subtree,
+- disable DOM rewriting for the subtree that Astro owns,
+- use a wrapper element that third-party code does not touch.
+
+If the third-party script modifies `document.body`, `document.head`, or a shared parent container, it can still interfere with hydration indirectly.
+
+## Choosing the directive
+
+Use the earliest directive that satisfies the interaction requirement.
+
+- Prefer `client:load` when the component needs immediate interaction and the DOM must stay stable for the shortest time.
+- Use `client:idle` only when the component can wait and the surrounding document does not mutate the island subtree.
+- Use `client:visible` for deferred content, but keep the SSR output stable until the observer triggers hydration.
+
+The directive choice does not fix a structural mismatch by itself. It only changes the timing window. If something mutates the island before hydration, any directive can fail.
+
+## Debugging the mismatch
+
+If hydration fails, inspect the server HTML and the live DOM before the client bundle executes.
+
+Useful checks include:
+
+```js
+console.log(document.querySelector("[data-astro-cid-abc123]")?.outerHTML);
+```
+
+and, in browser devtools, comparing the rendered DOM against the server response source.
+
+Also check for:
+
+- scripts that call `innerHTML`, `outerHTML`, `remove()`, `appendChild()`, or `replaceChildren()` on shared containers,
+- client code that runs before the Astro island bundle,
+- framework state that differs between server and client on the first render,
+- browser extensions that rewrite the page during load.
+
+If the DOM is stable and the server/client render still differs, the issue may be inside the component itself rather than in the surrounding page.
+
+## Keep the hydration target stable
+
+Astro hydration works when the SSR output is still present at the moment the client script attaches. `client:load` shortens the vulnerable window. `client:idle` and `client:visible` extend it. Any DOM mutation in that window can break the attachment point.
+
+The safest fix is to leave the server-rendered island subtree untouched until hydration completes. If markup must change, change a sibling node or defer the change until after mount. That keeps the SSR DOM stable, which is the condition Astro needs to hydrate the component successfully.
