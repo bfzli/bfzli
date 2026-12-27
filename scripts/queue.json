@@ -2,19 +2,6 @@
     "generatedAt": "2026-12-20T22:55:35.459Z",
     "ideas": [
         {
-            "cell": "astro-scripts-hydrate-after-domcontentloaded::astro::late-hydration",
-            "title": "Astro Fails to Hydrate a Component When the Client Script Runs After the DOM Changes",
-            "description": "A hydrated island can miss its target if the DOM is replaced or moved before Astro attaches the client script.",
-            "tags": [
-                "astro",
-                "hydration",
-                "islands",
-                "javascript"
-            ],
-            "angle": "Explain how Astro hydration targets a specific SSR output and why DOM mutation before hydration breaks the attachment point. Cover the mechanism behind `client:load`, `client:idle`, and `client:visible`, and show how to keep the server-rendered markup stable until hydration completes.",
-            "slug": "astro-fails-to-hydrate-a-component-when-the-client-script-runs-after-the-dom-changes"
-        },
-        {
             "cell": "vite-package-entry-export-map::vite::library-mode-exports",
             "title": "Publish a Vite Library with the Correct `exports` Map for ESM and CommonJS Consumers",
             "description": "A packaged library can build successfully but still import the wrong file unless `package.json` exports are mapped correctly.",
@@ -44,18 +31,18 @@
     ],
     "drafted": [
         {
-            "cell": "remix-hydration-loader-redirect::remix::server-client-branching",
-            "title": "Remix Hydrates Different Markup When a Loader Branches on `window` or `document`",
-            "description": "Server and client render different HTML when route code branches on browser globals during initial render.",
+            "cell": "astro-scripts-hydrate-after-domcontentloaded::astro::late-hydration",
+            "title": "Astro Fails to Hydrate a Component When the Client Script Runs After the DOM Changes",
+            "description": "A hydrated island can miss its target if the DOM is replaced or moved before Astro attaches the client script.",
             "tags": [
-                "remix",
+                "astro",
                 "hydration",
-                "ssr",
-                "react"
+                "islands",
+                "javascript"
             ],
-            "angle": "Explain why loader data and render logic must produce the same first-pass markup on the server and the client. Show how browser-only checks in shared components create divergent HTML, then fix it by moving client-only work into `useEffect`, `client-only` boundaries, or separate routes.",
-            "slug": "remix-hydrates-different-markup-when-a-loader-branches-on-window-or-document",
-            "draftedAt": "2026-12-26T01:57:36.124Z"
+            "angle": "Explain how Astro hydration targets a specific SSR output and why DOM mutation before hydration breaks the attachment point. Cover the mechanism behind `client:load`, `client:idle`, and `client:visible`, and show how to keep the server-rendered markup stable until hydration completes.",
+            "slug": "astro-fails-to-hydrate-a-component-when-the-client-script-runs-after-the-dom-changes",
+            "draftedAt": "2026-12-27T01:07:39.741Z"
         }
     ]
 }
