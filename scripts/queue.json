@@ -1,5 +1,5 @@
 {
-    "generatedAt": "2026-12-20T22:55:35.459Z",
+    "generatedAt": "2026-12-27T23:21:46.668Z",
     "ideas": [
         {
             "cell": "vite-package-entry-export-map::vite::library-mode-exports",
@@ -27,6 +27,48 @@
             ],
             "angle": "Explain that `'use client'` does not defer module evaluation during bundling. Cover why top-level browser API access still runs in the Node build process, then fix it by moving browser work into effects, event handlers, or dynamically imported client-only modules.",
             "slug": "next-js-build-fails-when-a-client-component-imports-a-browser-api-at-module-scope"
+        },
+        {
+            "cell": "cloudflare-pages-asset-404::cloudflare-pages::nested-route-deploy",
+            "title": "Cloudflare Pages Returns 404 for CSS and JS Under a Nested Path",
+            "description": "Fix asset URLs that break when a Pages site is deployed below the domain root.",
+            "tags": [
+                "cloudflare-pages",
+                "static-site",
+                "asset-path",
+                "deployment",
+                "404"
+            ],
+            "angle": "Open with the exact 404 symptom for CSS and JS after deployment under a subpath. Explain how Pages resolves `/`-absolute asset URLs, how the generated HTML points at the wrong origin path, and how to fix it with a correct base path or relative asset URLs. Include the build setting or framework config that rewrites asset references correctly.",
+            "slug": "cloudflare-pages-returns-404-for-css-and-js-under-a-nested-path"
+        },
+        {
+            "cell": "cors-preflight-allow-headers::hono::content-type-option",
+            "title": "Hono Rejects a JSON Request When the Preflight Misses `Content-Type`",
+            "description": "Explain why a browser blocks the request before the handler runs and how to emit the right CORS headers.",
+            "tags": [
+                "hono",
+                "cors",
+                "preflight",
+                "http",
+                "browser"
+            ],
+            "angle": "Open with the browser error and the blocked POST request. Explain that the OPTIONS preflight fails because `Access-Control-Allow-Headers` does not include `Content-Type`, so the browser never sends the actual request. Show the exact Hono middleware setup and why the allowlist must match the request headers, methods, and credentials mode.",
+            "slug": "hono-rejects-a-json-request-when-the-preflight-misses-content-type"
+        },
+        {
+            "cell": "nextjs-route-handler-sse-buffering::nextjs::stream-flush",
+            "title": "Next.js Route Handlers Buffer Server-Sent Events Until the Stream Is Flushed",
+            "description": "Fix SSE endpoints that appear stuck because Next.js buffers chunks before sending them.",
+            "tags": [
+                "nextjs",
+                "sse",
+                "streaming",
+                "route-handlers",
+                "web-streams"
+            ],
+            "angle": "Open with the symptom that the client receives no incremental events from an SSE endpoint. Explain how `Response` buffering, runtime choice, and chunked transfer affect delivery, and why plain string returns do not stream. Show a Route Handler that returns a `ReadableStream` with the correct `Content-Type`, `Cache-Control`, and flush behavior, plus the limits of the Node and Edge runtimes.",
+            "slug": "next-js-route-handlers-buffer-server-sent-events-until-the-stream-is-flushed"
         }
     ],
     "drafted": [
