@@ -1,0 +1,391 @@
+---
+title: "Publish a Vite Library with the Correct `exports` Map for ESM and CommonJS Consumers"
+description: "A packaged library can build successfully but still import the wrong file unless `package.json` exports are mapped correctly."
+tags: ["vite", "library", "package-json", "exports", "esm"]
+date: Dec 28, 2026
+cell: "vite-package-entry-export-map::vite::library-mode-exports"
+---
+
+`Error [ERR_PACKAGE_PATH_NOT_EXPORTED]: Package subpath './dist/index.js' is not defined by "exports" in /node_modules/your-lib/package.json`
+
+## Why this happens
+
+A package can ship valid build output and still fail at import time if its entry points are not mapped the way Node, bundlers, and TypeScript expect.
+
+The resolution rules are not identical.
+
+- Node uses `package.json` fields such as `exports` and `main`.
+- Bundlers often consult `module`, `exports`, and sometimes `browser`.
+- TypeScript uses its own module resolution rules and, in modern modes, also reads `exports`.
+
+If those fields point to different files, consumers can end up loading the wrong format, the wrong build, or a path that is no longer exported.
+
+The core problem is that package entry resolution is not “pick the first file that exists.” It is “pick the first conditionally valid export, then enforce package boundaries.” That means a deep import like `your-lib/dist/index.js` can work during local testing and then fail for consumers once `exports` is added.
+
+## What `main`, `module`, and `exports` each do
+
+`main` is the historical CommonJS entry point.
+
+```json
+{
+  "main": "./dist/index.cjs"
+}
+```
+
+When a consumer writes `require("your-lib")`, Node can use `main` if `exports` is absent. Some tooling still reads it as a fallback.
+
+`module` is a de facto bundler convention, not a Node standard.
+
+```json
+{
+  "module": "./dist/index.js"
+}
+```
+
+Many bundlers treat `module` as an ESM-oriented hint. Node itself does not use `module` for package resolution. If `module` and `main` disagree, different consumers can resolve different files.
+
+`exports` is the modern package entry map.
+
+```json
+{
+  "exports": {
+    ".": "./dist/index.js"
+  }
+}
+```
+
+Once `exports` exists, Node applies it strictly. Anything not listed is private to the package. That is the mechanism behind the error above. A package can physically contain `dist/index.js`, but if that path is not exposed in `exports`, `require("your-lib/dist/index.js")` and `import "your-lib/dist/index.js"` are blocked.
+
+## How Node resolves a package
+
+For a bare specifier like `your-lib`, Node checks `package.json` in the package root.
+
+If `exports` exists, Node uses it first.
+
+For example:
+
+```json
+{
+  "name": "your-lib",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  }
+}
+```
+
+With this map:
+
+- `import "your-lib"` resolves to `./dist/index.js`
+- `require("your-lib")` resolves to `./dist/index.cjs`
+- `import "your-lib/dist/index.js"` fails unless that subpath is explicitly exported
+
+That last point matters. `exports` is a whitelist, not a hint.
+
+Without `exports`, Node falls back to `main` for the package root. But that only helps the root import. It does not define a stable public API for subpaths.
+
+## Why `module` alone is not enough
+
+A common pattern is:
+
+```json
+{
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js"
+}
+```
+
+This can work with a bundler that prefers `module`, but it leaves Node with only `main`. It also leaves subpath behavior undefined.
+
+That creates a split-brain package:
+
+- bundlers may choose the ESM file
+- Node `require()` may choose the CommonJS file
+- deep imports may bypass your intended public API
+- TypeScript may infer types from one path while runtime loads another
+
+When consumers import from the package root, the mismatch may stay hidden. When they deep import, the discrepancy becomes visible.
+
+## A clean Vite library output
+
+A Vite library build usually emits one or more files from a single source entry. The practical setup is to emit separate ESM and CommonJS artifacts and then map them explicitly.
+
+A typical Vite config:
+
+```ts
+import { defineConfig } from "vite";
+import dts from "vite-plugin-dts";
+
+export default defineConfig({
+  build: {
+    lib: {
+      entry: "src/index.ts",
+      formats: ["es", "cjs"],
+      fileName: (format) => (format === "es" ? "index.js" : "index.cjs")
+    },
+    rollupOptions: {
+      external: ["react"]
+    }
+  },
+  plugins: [dts()]
+});
+```
+
+This produces:
+
+```text
+dist/index.js
+dist/index.cjs
+dist/index.d.ts
+```
+
+The exact file names matter because `exports` must point to real published artifacts.
+
+## The `package.json` that consumers can resolve correctly
+
+For dual-format publishing, use explicit mappings.
+
+```json
+{
+  "name": "your-lib",
+  "version": "1.0.0",
+  "type": "module",
+  "files": ["dist"],
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./package.json": "./package.json"
+  }
+}
+```
+
+This configuration does several things:
+
+- `main` supports older CommonJS-aware tooling.
+- `module` supports bundlers that still use it.
+- `exports` defines the actual public API.
+- `types` helps editors and older TypeScript setups.
+- `./package.json` remains readable for tooling that inspects package metadata.
+
+If the library has subpaths, map them explicitly too.
+
+```json
+{
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./button": {
+      "types": "./dist/button.d.ts",
+      "import": "./dist/button.js",
+      "require": "./dist/button.cjs"
+    },
+    "./package.json": "./package.json"
+  }
+}
+```
+
+Do not assume consumers can reach `dist/button.js` directly. If it is part of the public API, export it. If it is internal, keep it private.
+
+## Why explicit subpath exports matter
+
+Without subpath entries, a consumer may write:
+
+```ts
+import { Button } from "your-lib/button";
+```
+
+If `exports` does not include `./button`, Node throws:
+
+```text
+Error [ERR_PACKAGE_PATH_NOT_EXPORTED]: Package subpath './button' is not defined by "exports"
+```
+
+That failure is intentional. It prevents consumers from relying on internal files that can move or disappear during a refactor.
+
+This is the main reason to prefer explicit subpath exports over folder-based deep imports. It gives you control over the surface area and prevents accidental coupling to build output layout.
+
+## TypeScript resolution and the `types` condition
+
+Modern TypeScript versions understand conditional exports when `moduleResolution` is `node16`, `nodenext`, or `bundler`.
+
+A representative `tsconfig.json` looks like this:
+
+```json
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "declaration": true,
+    "declarationMap": true,
+    "skipLibCheck": true
+  }
+}
+```
+
+TypeScript uses the `types` condition when it is present in `exports`.
+
+That means this mapping:
+
+```json
+{
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  }
+}
+```
+
+lets editors and the compiler resolve the declaration file without guessing from runtime code.
+
+If `types` is missing, TypeScript may fall back to `types` at the package root or to path heuristics. That can work until the package structure changes. Explicit `types` in `exports` is more stable.
+
+## Avoiding the CommonJS and ESM mismatch
+
+A frequent failure mode is shipping only one build format while advertising both through package metadata.
+
+For example, if `main` points to `./dist/index.cjs` but `module` points to a file that does not exist, bundlers may fail or silently ignore it depending on their resolver.
+
+Likewise, if `exports.import` points to CommonJS output, `import` consumers can receive a file with the wrong semantics.
+
+Use format-appropriate outputs:
+
+- ESM file names should end in `.js` when `type` is `module`, or use `.mjs`
+- CommonJS files should end in `.cjs` when the package is otherwise ESM
+- declaration files should match the public entry structure
+
+For a Vite library, the simplest safe combination is:
+
+- `dist/index.js` for ESM
+- `dist/index.cjs` for CommonJS
+- `dist/index.d.ts` for types
+
+## Testing the package resolution
+
+You should test the published shape, not only the source build.
+
+Run a local pack and install the tarball into a scratch project:
+
+```bash
+npm pack
+mkdir /tmp/consumer-test
+cd /tmp/consumer-test
+npm init -y
+npm install /path/to/your-lib-1.0.0.tgz
+```
+
+Then verify both import styles.
+
+CommonJS:
+
+```js
+const lib = require("your-lib");
+console.log(lib);
+```
+
+ESM:
+
+```js
+import { something } from "your-lib";
+console.log(something);
+```
+
+If you expose subpaths, test them too:
+
+```js
+import { Button } from "your-lib/button";
+```
+
+This catches missing export entries before consumers do.
+
+You can also ask Node to show resolution details:
+
+```bash
+node --trace-uncaught --trace-warnings test.mjs
+```
+
+For targeted inspection, print the resolved package file with a small script:
+
+```js
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+
+console.log(require.resolve("your-lib"));
+```
+
+For ESM, use `import.meta.resolve` in Node versions that support it:
+
+```js
+console.log(await import.meta.resolve("your-lib"));
+```
+
+## Preventing deep-import breakage
+
+Deep imports become fragile when they target internal files under `dist/`, `src/`, or feature folders that are not part of the package contract.
+
+Prefer one of these patterns:
+
+- expose a root entry and a small set of subpaths
+- keep internal files unexported
+- move shared internals behind the public entry if consumers need them
+- document supported imports in the package README and `exports`
+
+Do not publish `dist/*` as an implied API. If a consumer imports `your-lib/dist/utils.js`, they are depending on build output, not a package interface. A future build change can rename or reorganize that file without any semver signal if it was never exported.
+
+If compatibility with older consumers matters, you can keep legacy paths temporarily by exporting aliases.
+
+```json
+{
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./button": {
+      "types": "./dist/button.d.ts",
+      "import": "./dist/button.js",
+      "require": "./dist/button.cjs"
+    },
+    "./dist/button.js": "./dist/button.js"
+  }
+}
+```
+
+That approach preserves a legacy deep import, but it should be treated as transitional. The stable API should remain the explicit subpath.
+
+## A minimal publish checklist
+
+Use a Vite config that emits both ESM and CommonJS.
+
+Set `main` to the CommonJS entry and `module` to the ESM entry.
+
+Define `exports` for the package root and every supported subpath.
+
+Include `types` in the root and subpath export objects.
+
+Publish only the files that are actually referenced.
+
+Test `import` and `require` from a packed tarball, not only from source.
+
+## Practical takeaway
+
+Prefer an explicit `exports` map with separate `import`, `require`, and `types` targets, and map every supported subpath directly. Keep `main` and `module` as compatibility signals, but treat `exports` as the real contract. That prevents Node from blocking deep imports, keeps bundlers aligned on the same entry points, and gives TypeScript a stable path to declarations.
