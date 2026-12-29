@@ -1,0 +1,446 @@
+---
+title: "Next.js Build Fails When a Client Component Imports a Browser API at Module Scope"
+description: "`window` or `document` at module scope can crash the Next.js build before the component ever reaches the browser."
+tags: ["nextjs", "build", "browser-api", "react"]
+date: Dec 29, 2026
+cell: "next-build-client-only-window-access::nextjs::browser-api-import-at-build-time"
+---
+
+`ReferenceError: window is not defined` appears during `next build` when a client component reads `window` or `document` at module scope, before the component ever runs in a browser.
+
+## What breaks
+
+A Next.js app can compile a file marked with `'use client'` and still fail during the build step if that file evaluates browser-only code at the top level.
+
+Typical output looks like this:
+
+```text
+ReferenceError: window is not defined
+    at /app/components/SearchBox.tsx:3:15
+```
+
+or:
+
+```text
+ReferenceError: document is not defined
+    at /app/components/Modal.tsx:2:18
+```
+
+The failure happens during `next build`, not after page load. The component never reaches the browser because the module cannot finish evaluating in the build process.
+
+A minimal repro is enough:
+
+```tsx
+'use client'
+
+const isTouchDevice = 'ontouchstart' in window
+
+export default function SearchBox() {
+  return <div>{String(isTouchDevice)}</div>
+}
+```
+
+That code can still crash the build even though the file starts with `'use client'`.
+
+## Why `'use client'` does not defer module evaluation
+
+In the Next.js App Router, `'use client'` marks a file as a Client Component boundary. It tells Next.js that the module belongs to the client-side React graph and may use hooks, event handlers, and browser APIs.
+
+It does not mean:
+
+- the file is never parsed on the server
+- the module body is skipped during bundling
+- top-level expressions are postponed until hydration
+
+The JavaScript module system still evaluates top-level code when the bundler or runtime loads the module. During `next build`, Next.js analyzes and bundles client modules in a Node.js process. If the module body reads `window`, `document`, `localStorage`, `navigator`, or `matchMedia` at import time, Node has no such globals, so the evaluation throws.
+
+That distinction matters:
+
+- `use client` changes where the component is allowed to run.
+- It does not change when module-scope code is executed.
+
+So this is unsafe:
+
+```tsx
+'use client'
+
+const theme = localStorage.getItem('theme')
+
+export function ThemeLabel() {
+  return <span>{theme}</span>
+}
+```
+
+`localStorage.getItem('theme')` runs as soon as the module is imported. A browser-only API at module scope is still executed by the build pipeline.
+
+## What module scope means in practice
+
+Module scope is everything outside functions, hooks, and callbacks.
+
+This is module scope:
+
+```tsx
+'use client'
+
+const width = window.innerWidth
+const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+
+export default function Example() {
+  return <div>{width}</div>
+}
+```
+
+This is also module scope, because the function runs immediately while the module is loading:
+
+```tsx
+'use client'
+
+const config = {
+  theme: document.documentElement.dataset.theme,
+}
+```
+
+These are not module scope:
+
+```tsx
+'use client'
+
+import { useEffect, useState } from 'react'
+
+export default function Example() {
+  const [width, setWidth] = useState<number | null>(null)
+
+  useEffect(() => {
+    setWidth(window.innerWidth)
+  }, [])
+
+  return <div>{width}</div>
+}
+```
+
+and:
+
+```tsx
+'use client'
+
+export default function Example() {
+  function handleClick() {
+    console.log(window.location.href)
+  }
+
+  return <button onClick={handleClick}>Log URL</button>
+}
+```
+
+The build failure is caused by evaluation timing, not by the component type alone.
+
+## Why the build process hits the error
+
+`next build` does more than transpile files. It also resolves the module graph, evaluates imports, and prepares server and client bundles.
+
+During that process, a client component file can still be imported by build tooling. If the module performs browser-only work immediately, the Node process evaluating the module throws before React gets a chance to render anything.
+
+That is why this pattern fails:
+
+```tsx
+'use client'
+
+const theme = window.localStorage.getItem('theme')
+
+export default function Page() {
+  return <main>{theme}</main>
+}
+```
+
+The code does not wait for a render. The `window.localStorage.getItem('theme')` call runs at import time, so the build process sees `window` in a Node environment.
+
+The same rule applies to code that looks harmless but still touches the DOM:
+
+```tsx
+'use client'
+
+const bodyClass = document.body.className
+```
+
+or:
+
+```tsx
+'use client'
+
+const media = window.matchMedia('(max-width: 768px)')
+```
+
+If the access is at the top level, it can fail during bundling.
+
+## Fix 1: move browser work into `useEffect`
+
+If the value is only needed after mount, put the access in `useEffect`. That guarantees the code runs only in the browser, after the component has mounted.
+
+```tsx
+'use client'
+
+import { useEffect, useState } from 'react'
+
+export default function ThemeLabel() {
+  const [theme, setTheme] = useState<string | null>(null)
+
+  useEffect(() => {
+    setTheme(window.localStorage.getItem('theme'))
+  }, [])
+
+  return <span>{theme ?? 'unknown'}</span>
+}
+```
+
+This works because `useEffect` does not run during server rendering or build-time module evaluation. It runs after the client has mounted.
+
+This is the right fix when:
+
+- the value can be `null` or delayed
+- the UI can render a placeholder first
+- the browser read is only needed for display state
+
+You can also attach listeners in `useEffect`:
+
+```tsx
+'use client'
+
+import { useEffect, useState } from 'react'
+
+export default function ViewportWidth() {
+  const [width, setWidth] = useState<number | null>(null)
+
+  useEffect(() => {
+    const update = () => setWidth(window.innerWidth)
+    update()
+
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [])
+
+  return <div>{width}</div>
+}
+```
+
+## Fix 2: move browser work into an event handler
+
+If the browser API is only needed after user interaction, read it inside the handler.
+
+```tsx
+'use client'
+
+export default function CopyUrlButton() {
+  async function handleClick() {
+    await navigator.clipboard.writeText(window.location.href)
+  }
+
+  return <button onClick={handleClick}>Copy URL</button>
+}
+```
+
+This is safe because `handleClick` is not executed during module evaluation. It runs only when the user clicks.
+
+This approach is preferable when the API is part of an action:
+
+- `navigator.clipboard`
+- `window.location`
+- `window.open`
+- `document.execCommand` in legacy code
+
+Do not precompute handler values at the top level:
+
+```tsx
+'use client'
+
+const currentUrl = window.location.href
+
+export default function CopyUrlButton() {
+  return <button onClick={() => navigator.clipboard.writeText(currentUrl)}>Copy URL</button>
+}
+```
+
+That still evaluates `window.location.href` too early.
+
+## Fix 3: load browser-only code with `next/dynamic`
+
+Sometimes the browser-only logic belongs in a separate component or library that should not even be imported during server-side work. In that case, dynamically import it with `ssr: false`.
+
+```tsx
+'use client'
+
+import dynamic from 'next/dynamic'
+
+const ClientOnlyChart = dynamic(() => import('./ClientOnlyChart'), {
+  ssr: false,
+})
+
+export default function Dashboard() {
+  return <ClientOnlyChart />
+}
+```
+
+Then the imported module can safely use browser APIs inside its own runtime assumptions, because it is only loaded on the client.
+
+Example of the loaded module:
+
+```tsx
+'use client'
+
+import { useEffect, useState } from 'react'
+
+export default function ClientOnlyChart() {
+  const [width, setWidth] = useState<number>(0)
+
+  useEffect(() => {
+    setWidth(window.innerWidth)
+  }, [])
+
+  return <div>Viewport width: {width}</div>
+}
+```
+
+Use `next/dynamic` when:
+
+- a third-party package assumes `window` exists at import time
+- the code is large and not needed for the server path
+- the component is purely client-side and can be omitted from server rendering
+
+If the problem is caused by a dependency, `dynamic(..., { ssr: false })` is often the cleanest isolation boundary.
+
+## Fixing third-party packages that touch `window` at import time
+
+Many browser libraries execute code during import. A package might read `window`, register globals, or inspect `document` immediately. If you import that package from a client component, the top-level side effect can still crash the build.
+
+For example:
+
+```tsx
+'use client'
+
+import problematicLib from 'problematic-lib'
+
+problematicLib.init()
+
+export default function Widget() {
+  return <div />
+}
+```
+
+If `problematic-lib` evaluates browser-only code at import time, the crash can happen before `init()` is called.
+
+The usual fixes are:
+
+1. wrap the integration in a dynamically imported component with `ssr: false`
+2. import the package only inside `useEffect`
+3. replace the package with one that does not execute browser work on import
+
+Dynamic import can also be used inside a handler or effect:
+
+```tsx
+'use client'
+
+import { useEffect } from 'react'
+
+export default function Widget() {
+  useEffect(() => {
+    async function load() {
+      const mod = await import('problematic-lib')
+      mod.init()
+    }
+
+    void load()
+  }, [])
+
+  return <div />
+}
+```
+
+This delays the import until the browser has mounted the component.
+
+## Common mistakes that still fail
+
+A guard like `typeof window !== 'undefined'` helps only if the expression is not executed too early. This is safe:
+
+```tsx
+'use client'
+
+const theme = typeof window !== 'undefined' ? window.localStorage.getItem('theme') : null
+```
+
+But it still runs at module scope, so it is not enough if the module must be evaluated in a context where bundling itself is sensitive to browser references. It can also still create hydration mismatches if the server and client output differ.
+
+A safer version is to compute the value after mount:
+
+```tsx
+'use client'
+
+import { useEffect, useState } from 'react'
+
+export default function ThemeLabel() {
+  const [theme, setTheme] = useState<string | null>(null)
+
+  useEffect(() => {
+    setTheme(window.localStorage.getItem('theme'))
+  }, [])
+
+  return <span>{theme}</span>
+}
+```
+
+Another mistake is using top-level constants to cache browser values:
+
+```tsx
+'use client'
+
+const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+```
+
+That should be moved into a hook or effect.
+
+A final mistake is assuming a file under `app/` or `components/` is automatically client-side because it is imported by a client component. The module graph can still be analyzed in a Node process. Any top-level browser API use remains risky.
+
+## How to keep the problem from coming back
+
+Audit client components for top-level browser access. Search for `window`, `document`, `localStorage`, `sessionStorage`, `navigator`, `location`, `history`, and `matchMedia` outside of functions.
+
+A simple grep is often enough:
+
+```bash
+grep -R "window\|document\|localStorage\|sessionStorage\|navigator\|matchMedia" app components
+```
+
+Then check whether each reference is inside:
+
+- `useEffect`
+- `useLayoutEffect`
+- an event handler
+- a dynamically imported component
+
+If it is not, move it.
+
+When you need browser state for initial render, keep the server-safe version in a prop or default state, then update it on the client:
+
+```tsx
+'use client'
+
+import { useEffect, useState } from 'react'
+
+type Props = {
+  initialTheme: string | null
+}
+
+export default function ThemeLabel({ initialTheme }: Props) {
+  const [theme, setTheme] = useState(initialTheme)
+
+  useEffect(() => {
+    setTheme(window.localStorage.getItem('theme'))
+  }, [])
+
+  return <span>{theme ?? 'unknown'}</span>
+}
+```
+
+That pattern keeps module evaluation safe and still allows browser-specific data after mount.
+
+## Practical takeaway
+
+Prefer moving browser-only work into `useEffect` or an event handler when the code is part of an otherwise normal client component. Use `next/dynamic` with `ssr: false` when a component or dependency cannot be safely imported during build-time evaluation. The core rule is simple: `'use client'` allows browser execution, but it does not postpone module-scope code. Top-level `window` or `document` access still runs in the Node build process, so it must not be present outside a browser-only runtime boundary.
