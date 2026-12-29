@@ -2,19 +2,6 @@
     "generatedAt": "2026-12-27T23:21:46.668Z",
     "ideas": [
         {
-            "cell": "next-build-client-only-window-access::nextjs::browser-api-import-at-build-time",
-            "title": "Next.js Build Fails When a Client Component Imports a Browser API at Module Scope",
-            "description": "`window` or `document` at module scope can crash the Next.js build before the component ever reaches the browser.",
-            "tags": [
-                "nextjs",
-                "build",
-                "browser-api",
-                "react"
-            ],
-            "angle": "Explain that `'use client'` does not defer module evaluation during bundling. Cover why top-level browser API access still runs in the Node build process, then fix it by moving browser work into effects, event handlers, or dynamically imported client-only modules.",
-            "slug": "next-js-build-fails-when-a-client-component-imports-a-browser-api-at-module-scope"
-        },
-        {
             "cell": "cloudflare-pages-asset-404::cloudflare-pages::nested-route-deploy",
             "title": "Cloudflare Pages Returns 404 for CSS and JS Under a Nested Path",
             "description": "Fix asset URLs that break when a Pages site is deployed below the domain root.",
@@ -59,19 +46,18 @@
     ],
     "drafted": [
         {
-            "cell": "vite-package-entry-export-map::vite::library-mode-exports",
-            "title": "Publish a Vite Library with the Correct `exports` Map for ESM and CommonJS Consumers",
-            "description": "A packaged library can build successfully but still import the wrong file unless `package.json` exports are mapped correctly.",
+            "cell": "next-build-client-only-window-access::nextjs::browser-api-import-at-build-time",
+            "title": "Next.js Build Fails When a Client Component Imports a Browser API at Module Scope",
+            "description": "`window` or `document` at module scope can crash the Next.js build before the component ever reaches the browser.",
             "tags": [
-                "vite",
-                "library",
-                "package-json",
-                "exports",
-                "esm"
+                "nextjs",
+                "build",
+                "browser-api",
+                "react"
             ],
-            "angle": "Explain how Node, bundlers, and TypeScript resolve a package entry through `main`, `module`, and `exports`. Show how to publish separate ESM and CommonJS entry points, map subpaths explicitly, and avoid deep-import breakage for consumers.",
-            "slug": "publish-a-vite-library-with-the-correct-exports-map-for-esm-and-commonjs-consumers",
-            "draftedAt": "2026-12-28T01:52:06.086Z"
+            "angle": "Explain that `'use client'` does not defer module evaluation during bundling. Cover why top-level browser API access still runs in the Node build process, then fix it by moving browser work into effects, event handlers, or dynamically imported client-only modules.",
+            "slug": "next-js-build-fails-when-a-client-component-imports-a-browser-api-at-module-scope",
+            "draftedAt": "2026-12-29T04:05:18.321Z"
         }
     ]
 }
