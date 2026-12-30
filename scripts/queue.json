@@ -2,20 +2,6 @@
     "generatedAt": "2026-12-27T23:21:46.668Z",
     "ideas": [
         {
-            "cell": "cloudflare-pages-asset-404::cloudflare-pages::nested-route-deploy",
-            "title": "Cloudflare Pages Returns 404 for CSS and JS Under a Nested Path",
-            "description": "Fix asset URLs that break when a Pages site is deployed below the domain root.",
-            "tags": [
-                "cloudflare-pages",
-                "static-site",
-                "asset-path",
-                "deployment",
-                "404"
-            ],
-            "angle": "Open with the exact 404 symptom for CSS and JS after deployment under a subpath. Explain how Pages resolves `/`-absolute asset URLs, how the generated HTML points at the wrong origin path, and how to fix it with a correct base path or relative asset URLs. Include the build setting or framework config that rewrites asset references correctly.",
-            "slug": "cloudflare-pages-returns-404-for-css-and-js-under-a-nested-path"
-        },
-        {
             "cell": "cors-preflight-allow-headers::hono::content-type-option",
             "title": "Hono Rejects a JSON Request When the Preflight Misses `Content-Type`",
             "description": "Explain why a browser blocks the request before the handler runs and how to emit the right CORS headers.",
@@ -46,18 +32,19 @@
     ],
     "drafted": [
         {
-            "cell": "next-build-client-only-window-access::nextjs::browser-api-import-at-build-time",
-            "title": "Next.js Build Fails When a Client Component Imports a Browser API at Module Scope",
-            "description": "`window` or `document` at module scope can crash the Next.js build before the component ever reaches the browser.",
+            "cell": "cloudflare-pages-asset-404::cloudflare-pages::nested-route-deploy",
+            "title": "Cloudflare Pages Returns 404 for CSS and JS Under a Nested Path",
+            "description": "Fix asset URLs that break when a Pages site is deployed below the domain root.",
             "tags": [
-                "nextjs",
-                "build",
-                "browser-api",
-                "react"
+                "cloudflare-pages",
+                "static-site",
+                "asset-path",
+                "deployment",
+                "404"
             ],
-            "angle": "Explain that `'use client'` does not defer module evaluation during bundling. Cover why top-level browser API access still runs in the Node build process, then fix it by moving browser work into effects, event handlers, or dynamically imported client-only modules.",
-            "slug": "next-js-build-fails-when-a-client-component-imports-a-browser-api-at-module-scope",
-            "draftedAt": "2026-12-29T04:05:18.321Z"
+            "angle": "Open with the exact 404 symptom for CSS and JS after deployment under a subpath. Explain how Pages resolves `/`-absolute asset URLs, how the generated HTML points at the wrong origin path, and how to fix it with a correct base path or relative asset URLs. Include the build setting or framework config that rewrites asset references correctly.",
+            "slug": "cloudflare-pages-returns-404-for-css-and-js-under-a-nested-path",
+            "draftedAt": "2026-12-30T02:21:29.768Z"
         }
     ]
 }
