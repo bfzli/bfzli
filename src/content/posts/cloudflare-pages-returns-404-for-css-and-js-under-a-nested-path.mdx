@@ -1,0 +1,360 @@
+---
+title: "Cloudflare Pages Returns 404 for CSS and JS Under a Nested Path"
+description: "Fix asset URLs that break when a Pages site is deployed below the domain root."
+tags: ["cloudflare-pages", "static-site", "asset-path", "deployment", "404"]
+date: Dec 30, 2026
+cell: "cloudflare-pages-asset-404::cloudflare-pages::nested-route-deploy"
+---
+
+The browser requests `https://example.com/assets/index.css` and `https://example.com/assets/index.js`, but a Cloudflare Pages site deployed under a nested path returns `404 Not Found` for both files.
+
+## Why the 404 happens
+
+Cloudflare Pages serves the built output from the site’s deployment root. When the generated HTML contains asset URLs that start with `/`, those URLs are resolved from the domain root, not from the subpath where the site is mounted.
+
+For example, if the site is published at `https://example.com/docs/`, and the HTML includes:
+
+```html
+<link rel="stylesheet" href="/assets/index.css">
+<script type="module" src="/assets/index.js"></script>
+```
+
+the browser requests:
+
+- `https://example.com/assets/index.css`
+- `https://example.com/assets/index.js`
+
+not:
+
+- `https://example.com/docs/assets/index.css`
+- `https://example.com/docs/assets/index.js`
+
+If Cloudflare Pages is configured to serve the app at `/docs/`, those root-level asset requests miss the deployment path and return `404`.
+
+The failure is not specific to CSS or JavaScript. Any `/`-absolute asset reference is affected:
+
+- stylesheets
+- module scripts
+- images
+- font files
+- preload links
+- manifest links
+
+The common pattern is that the HTML was generated with a base URL of `/` while the app is actually hosted below the domain root.
+
+## How Pages and the browser resolve URLs
+
+A leading slash means “from the origin root.”
+
+These two forms are not equivalent:
+
+- `href="/assets/app.css"`
+- `href="assets/app.css"`
+
+The first becomes an absolute path on the current origin. The second is resolved relative to the document URL.
+
+If the document is `https://example.com/docs/index.html`:
+
+- `/assets/app.css` resolves to `https://example.com/assets/app.css`
+- `assets/app.css` resolves to `https://example.com/docs/assets/app.css`
+
+That distinction is the whole issue.
+
+Cloudflare Pages does not rewrite HTML references at request time to match a subpath mount. It serves the static build output as generated. So the correctness of asset URLs depends on the build tool, framework config, or HTML authoring.
+
+## How the wrong path gets generated
+
+Most frontend build tools produce root-absolute asset references unless told otherwise.
+
+Common examples:
+
+- Vite uses `base: '/'` by default.
+- Astro uses `base: '/'` by default.
+- SvelteKit and other adapters often need a configured path prefix for subpath deployment.
+- Framework output can embed `/`-absolute `src`, `href`, and preload URLs in the built HTML.
+
+A build that assumes deployment at the domain root generates URLs that are valid for `https://example.com/`, but invalid for `https://example.com/docs/`.
+
+That mismatch is visible in the deployed HTML. Open the page source or inspect the DOM and check the `href` and `src` attributes. If they begin with `/`, they are pointing at the wrong origin path for a nested deployment.
+
+## The simplest fix: set the correct base path at build time
+
+If the app is meant to live under a subpath, the build tool must know that subpath before it generates HTML and asset references.
+
+For Vite, set `base` in `vite.config.ts` to the deployment prefix.
+
+```ts
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  base: '/docs/',
+});
+```
+
+This changes generated references from:
+
+```html
+<link rel="stylesheet" href="/assets/index.css">
+<script type="module" src="/assets/index.js"></script>
+```
+
+to path-aware references such as:
+
+```html
+<link rel="stylesheet" href="/docs/assets/index.css">
+<script type="module" src="/docs/assets/index.js"></script>
+```
+
+Vite also rewrites runtime asset URLs in imported CSS and JavaScript so that emitted chunks continue to resolve correctly under the configured base.
+
+If the site is mounted at the root, use `base: '/'`. If it is mounted at `/docs/`, use `base: '/docs/'`. The trailing slash matters.
+
+## Using relative asset URLs instead
+
+If the application is static HTML or a toolchain that supports relative asset emission, relative URLs avoid hard-coding the origin root.
+
+Example:
+
+```html
+<link rel="stylesheet" href="./assets/index.css">
+<script type="module" src="./assets/index.js"></script>
+```
+
+From `https://example.com/docs/`, `./assets/index.css` resolves to `https://example.com/docs/assets/index.css`.
+
+This works when the document path is the intended mount point and the asset structure is stable relative to that document. It is less flexible than a proper framework base setting because some bundlers still emit root-absolute URLs in imported chunks, preloads, or runtime-generated paths unless configured globally.
+
+Relative URLs are appropriate for simple static sites. For bundled applications, a framework or bundler base configuration is usually more reliable.
+
+## Cloudflare Pages and framework-specific base settings
+
+The exact configuration name depends on the toolchain.
+
+### Vite
+
+Use `base` in `vite.config.ts`:
+
+```ts
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  base: '/docs/',
+});
+```
+
+### Astro
+
+Use `base` in `astro.config.mjs`:
+
+```js
+import { defineConfig } from 'astro/config';
+
+export default defineConfig({
+  base: '/docs',
+});
+```
+
+Astro handles asset URLs and route generation according to the configured base path.
+
+### SvelteKit
+
+Use `paths.base` in `svelte.config.js` and set `adapter-cloudflare` or `adapter-static` as appropriate.
+
+```js
+import adapter from '@sveltejs/adapter-cloudflare';
+import { sveltekit } from '@sveltejs/kit/vite';
+
+const config = {
+  kit: {
+    adapter: adapter(),
+    paths: {
+      base: '/docs',
+    },
+  },
+};
+
+export default config;
+```
+
+SvelteKit uses that prefix when generating links and asset references.
+
+### Next.js static export
+
+If the site is exported as static files and mounted below the root, use `basePath` and usually `assetPrefix`.
+
+```js
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+  basePath: '/docs',
+  assetPrefix: '/docs/',
+  output: 'export',
+};
+
+module.exports = nextConfig;
+```
+
+Without this, exported HTML commonly points at `/_next/...`, which fails under a subpath unless the deployment also serves that path at the origin root.
+
+### Plain HTML
+
+If there is no framework, make links relative or prefix them consistently:
+
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="./assets/app.css" />
+  </head>
+  <body>
+    <script type="module" src="./assets/app.js"></script>
+  </body>
+</html>
+```
+
+This is enough for a static page mounted under a nested directory, provided every URL is relative and the directory layout matches.
+
+## Why the generated HTML can still be wrong after a “successful” build
+
+A successful build only means the bundler produced files without syntax or compilation errors. It does not guarantee the URLs in the output match the deployment location.
+
+For example, this build can succeed:
+
+```bash
+npm run build
+```
+
+and still produce HTML with:
+
+```html
+<link rel="stylesheet" href="/assets/index.css">
+```
+
+That HTML is valid for root deployment and invalid for `https://example.com/docs/`.
+
+The browser does exactly what the HTML says. If the HTML says `/assets/index.css`, the browser asks the origin root for that file. Cloudflare Pages does not infer that the site should really be served from `/docs/` unless the generated output was built with that prefix.
+
+## Verifying the failure
+
+Open DevTools and check the Network tab.
+
+Typical symptoms:
+
+- `index.html` loads with `200`
+- CSS returns `404`
+- JS returns `404`
+- the page is unstyled or blank
+- module imports fail in the console
+
+Common console messages include:
+
+```text
+Failed to load resource: the server responded with a status of 404 ()
+```
+
+and, for module scripts:
+
+```text
+Failed to load module script: The server responded with a non-JavaScript MIME type of "text/html".
+```
+
+That second error often appears because the browser requested a missing `.js` file, and Cloudflare Pages returned an HTML 404 page instead of JavaScript.
+
+You can confirm the bad URL directly in the built artifact before deployment. Search the output for root-absolute references:
+
+```bash
+grep -R 'href="/' dist
+grep -R 'src="/' dist
+```
+
+If those strings appear in a site intended for `/docs/`, the build output is wrong for that deployment path.
+
+## Fixing Cloudflare Pages deployments under a nested route
+
+There are two deployment patterns.
+
+### 1. The site is meant to live at a subpath
+
+Configure the build tool to emit the correct base path.
+
+For Vite, set:
+
+```ts
+export default defineConfig({
+  base: '/docs/',
+});
+```
+
+Then deploy the generated `dist` directory to Cloudflare Pages.
+
+If the app routes also need the prefix, make sure the framework router knows about it as well. Otherwise navigation can work in the landing page and fail on client-side routes.
+
+### 2. The site is meant to live at the domain root
+
+Remove the nested path assumption and deploy the site at `/`.
+
+In that case, the default base of `/` is correct. No special asset prefix is needed. The `404` usually means the deployment target and the built URLs disagree, or the site is being accessed through a path prefix added by a reverse proxy, custom route, or parent site.
+
+## Common mistakes
+
+A few misconfigurations repeatedly cause this problem.
+
+### Setting only the router base, not the asset base
+
+Some frameworks separate route handling from emitted asset URLs. If only one is configured, links may work while CSS and JS still 404.
+
+For Vite-based stacks, the asset base is the important setting. For application routers, route base may also be required.
+
+### Using `/docs` instead of `/docs/`
+
+Many tools expect the base path to end with a trailing slash in emitted asset URLs. Using the wrong form can produce broken concatenation or unexpected relative paths.
+
+Prefer the format the framework documents. For Vite, that is usually `/docs/`. For SvelteKit, `paths.base` is commonly written as `/docs`.
+
+### Hard-coding `/assets/...` in templates
+
+This bypasses the bundler’s rewrite logic. If the app is not deployed at the origin root, those references will miss.
+
+Use framework helpers or public base variables instead of raw root-absolute strings.
+
+### Forgetting preloads and manifest URLs
+
+It is not enough to fix only `<link rel="stylesheet">` and `<script src>`. Look for:
+
+- `<link rel="modulepreload">`
+- `<link rel="preload">`
+- `<link rel="manifest">`
+- `<img src>`
+- CSS `url(...)` references emitted by the bundler
+
+If these remain root-absolute, the page can still partially fail.
+
+## Minimal check before deploying
+
+A build pipeline can catch this by validating the output paths.
+
+For a Vite site mounted at `/docs/`, use a simple check after build:
+
+```bash
+npm run build
+grep -R 'href="/' dist && exit 1
+grep -R 'src="/' dist && exit 1
+```
+
+This is crude, but it catches obvious root-absolute references in generated files.
+
+A better check is to serve the built files locally under the same subpath used in production and verify the page there:
+
+```bash
+npx serve dist -l 4173
+```
+
+If the real deployment path is `/docs/`, use a local reverse proxy or static server configuration that mounts `dist` under `/docs/` and confirm that CSS and JS requests resolve there.
+
+## Practical takeaway
+
+Prefer a framework or bundler base-path setting over manual URL rewriting. It keeps HTML, scripts, stylesheets, preloads, and asset imports aligned with the deployment prefix.
+
+For Vite, that usually means `base: '/docs/'`. For Astro, `base: '/docs'`. For SvelteKit, `paths.base`. For Next.js static export, `basePath` and often `assetPrefix`.
+
+Use relative asset URLs only for simple static sites where the directory layout is fixed and no bundler rewrite is needed. If the app is bundled, configure the build so the emitted HTML points at the same path Cloudflare Pages actually serves.
