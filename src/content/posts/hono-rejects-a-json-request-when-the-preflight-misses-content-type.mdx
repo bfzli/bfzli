@@ -1,0 +1,392 @@
+---
+title: "Hono Rejects a JSON Request When the Preflight Misses `Content-Type`"
+description: "Explain why a browser blocks the request before the handler runs and how to emit the right CORS headers."
+tags: ["hono", "cors", "preflight", "http", "browser"]
+date: Dec 31, 2026
+cell: "cors-preflight-allow-headers::hono::content-type-option"
+---
+
+The browser blocks the `POST` to `/api/users` with `CORS policy: Request header field content-type is not allowed by Access-Control-Allow-Headers in preflight response`, and the Hono handler never runs.
+
+## What the browser is doing
+
+A `fetch()` from one origin to another is subject to the browser’s CORS checks. When the request is not a “simple request”, the browser sends an `OPTIONS` preflight before the actual `POST`.
+
+A JSON request is usually not simple because it includes `Content-Type: application/json`. That header is not one of the safelisted content types. As soon as the browser sees that header on a cross-origin request, it asks the server for permission first.
+
+The preflight request looks roughly like this:
+
+```http
+OPTIONS /api/users HTTP/1.1
+Origin: http://localhost:3000
+Access-Control-Request-Method: POST
+Access-Control-Request-Headers: content-type
+```
+
+The response must explicitly allow the method and the requested headers. If `Access-Control-Allow-Headers` does not include `Content-Type`, the browser rejects the request before sending the `POST`.
+
+That is why the handler never executes. The failure happens in the browser’s CORS layer, not in Hono.
+
+## Why JSON triggers preflight
+
+A cross-origin request becomes preflighted when it uses:
+
+- a method outside the simple set, such as `PUT`, `PATCH`, or `DELETE`
+- a non-safelisted request header, such as `Authorization` or `Content-Type: application/json`
+- credentials in some cases, depending on the request and response configuration
+
+For JSON, the common trigger is the content type.
+
+This request is enough to require a preflight:
+
+```ts
+await fetch('https://api.example.com/api/users', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({ name: 'Ada' }),
+})
+```
+
+The browser sends the `OPTIONS` request first. If the response does not authorize `content-type`, the browser reports the CORS error and stops.
+
+## The failure mode in Hono
+
+Hono does not fail to parse JSON here. The request never reaches `c.req.json()`.
+
+A minimal route may look correct:
+
+```ts
+import { Hono } from 'hono'
+
+const app = new Hono()
+
+app.post('/api/users', async (c) => {
+  const body = await c.req.json()
+  return c.json({ ok: true, user: body }, 201)
+})
+
+export default app
+```
+
+But without the right CORS middleware, the browser still blocks the client request.
+
+If the response to `OPTIONS` is missing the required CORS headers, the browser never sends the `POST`. The server logs may show only the preflight, or nothing at all if the platform handles `OPTIONS` differently.
+
+## The headers that must match
+
+The preflight response has to match what the browser asked for.
+
+At minimum, it needs:
+
+- `Access-Control-Allow-Origin`
+- `Access-Control-Allow-Methods`
+- `Access-Control-Allow-Headers`
+
+If credentials are used, it also needs:
+
+- `Access-Control-Allow-Credentials: true`
+
+The value in `Access-Control-Allow-Headers` must include `Content-Type` when the request includes `Content-Type: application/json`.
+
+A valid preflight response can look like this:
+
+```http
+HTTP/1.1 204 No Content
+Access-Control-Allow-Origin: http://localhost:3000
+Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS
+Access-Control-Allow-Headers: Content-Type, Authorization
+Access-Control-Allow-Credentials: true
+Vary: Origin
+```
+
+The browser compares the requested method and headers against those values. If any required item is missing, the actual request is never sent.
+
+## Correct Hono middleware setup
+
+Use `cors()` from `hono/cors` and configure it to allow the same origin, methods, headers, and credential mode used by the client.
+
+Install Hono if needed:
+
+```bash
+npm install hono
+```
+
+A common configuration for a local frontend on `http://localhost:3000` and an API on another origin is:
+
+```ts
+import { Hono } from 'hono'
+import { cors } from 'hono/cors'
+
+const app = new Hono()
+
+app.use(
+  '/api/*',
+  cors({
+    origin: 'http://localhost:3000',
+    allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Authorization'],
+    credentials: true,
+  })
+)
+
+app.post('/api/users', async (c) => {
+  const body = await c.req.json()
+  return c.json({ ok: true, user: body }, 201)
+})
+
+export default app
+```
+
+This setup works because:
+
+- `origin` matches the browser origin making the request
+- `allowMethods` includes `POST`
+- `allowHeaders` includes `Content-Type`
+- `credentials: true` allows credentialed requests if the client sends cookies or other credentials
+
+If the browser sends `Access-Control-Request-Headers: content-type`, the middleware must respond with `Access-Control-Allow-Headers` containing `Content-Type`. Header names are case-insensitive, but the permission list must include the header itself.
+
+## Why the allowlist must match exactly
+
+The browser does not infer intent from your route code. It checks the preflight response against the request that is about to be made.
+
+That means all three of these must line up:
+
+1. the request method
+2. the request headers
+3. the credentials mode
+
+If the client sends this:
+
+```ts
+await fetch('https://api.example.com/api/users', {
+  method: 'POST',
+  credentials: 'include',
+  headers: {
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({ name: 'Ada' }),
+})
+```
+
+then the server must allow:
+
+- `POST` in `Access-Control-Allow-Methods`
+- `Content-Type` in `Access-Control-Allow-Headers`
+- credentials with `Access-Control-Allow-Credentials: true`
+- a non-`*` origin when credentials are included
+
+That last point matters. When `credentials: 'include'` is used, the response cannot use `Access-Control-Allow-Origin: *`. The browser rejects that combination.
+
+A credentialed request requires a concrete origin value:
+
+```ts
+cors({
+  origin: 'http://localhost:3000',
+  credentials: true,
+  allowMethods: ['GET', 'POST', 'OPTIONS'],
+  allowHeaders: ['Content-Type'],
+})
+```
+
+## A minimal repro and the broken preflight
+
+This server intentionally omits `Content-Type` from `allowHeaders`:
+
+```ts
+import { Hono } from 'hono'
+import { cors } from 'hono/cors'
+
+const app = new Hono()
+
+app.use(
+  '/api/*',
+  cors({
+    origin: 'http://localhost:3000',
+    allowMethods: ['GET', 'POST', 'OPTIONS'],
+    allowHeaders: ['Authorization'],
+  })
+)
+
+app.post('/api/users', async (c) => {
+  const body = await c.req.json()
+  return c.json({ ok: true, body })
+})
+
+export default app
+```
+
+A client request:
+
+```ts
+await fetch('http://localhost:8787/api/users', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({ name: 'Ada' }),
+})
+```
+
+The browser sends `OPTIONS /api/users` with `Access-Control-Request-Headers: content-type`.
+
+The response might still include `Access-Control-Allow-Origin` and `Access-Control-Allow-Methods`, but if `Access-Control-Allow-Headers` does not include `Content-Type`, the browser rejects it with a message like:
+
+```text
+Access to fetch at 'http://localhost:8787/api/users' from origin 'http://localhost:3000' has been blocked by CORS policy: Request header field content-type is not allowed by Access-Control-Allow-Headers in preflight response.
+```
+
+The important point is that the `POST` never leaves the browser.
+
+## The fixed setup
+
+Allow the exact headers the browser may ask to send.
+
+For JSON APIs, `Content-Type` is usually enough. If the client also sends `Authorization`, allow that too.
+
+```ts
+import { Hono } from 'hono'
+import { cors } from 'hono/cors'
+
+const app = new Hono()
+
+app.use(
+  '/api/*',
+  cors({
+    origin: 'http://localhost:3000',
+    allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Authorization'],
+    credentials: true,
+  })
+)
+
+app.post('/api/users', async (c) => {
+  const body = await c.req.json()
+  return c.json({ ok: true, body }, 201)
+})
+
+export default app
+```
+
+That configuration works for a browser client that sends JSON and cookies or other credentials.
+
+If you do not need credentials, set `credentials: false` or omit it, and you can use a broader origin policy if appropriate. If you do need credentials, do not use `*` for `origin`.
+
+## Checking the preflight with `curl`
+
+The browser hides the preflight details behind a generic CORS error. You can inspect them directly with `curl`.
+
+Simulate the preflight like this:
+
+```bash
+curl -i -X OPTIONS 'http://localhost:8787/api/users' \
+  -H 'Origin: http://localhost:3000' \
+  -H 'Access-Control-Request-Method: POST' \
+  -H 'Access-Control-Request-Headers: content-type'
+```
+
+A correct response should include something like:
+
+```http
+HTTP/1.1 204 No Content
+Access-Control-Allow-Origin: http://localhost:3000
+Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS
+Access-Control-Allow-Headers: Content-Type, Authorization
+Access-Control-Allow-Credentials: true
+Vary: Origin
+```
+
+If `Access-Control-Allow-Headers` is missing `Content-Type`, the browser will block the request.
+
+## Common misconfigurations
+
+A few configuration mistakes produce the same symptom.
+
+### Missing `Content-Type` in `allowHeaders`
+
+This is the specific case behind the error text in the title. The browser asks permission to send `content-type`, and the server does not grant it.
+
+### Using `*` with credentials
+
+This does not work:
+
+```ts
+cors({
+  origin: '*',
+  credentials: true,
+})
+```
+
+When the request uses credentials, the origin must be explicit.
+
+### Allowing methods too narrowly
+
+If the client sends `POST` but only `GET` is listed, the preflight fails even if the route exists.
+
+```ts
+allowMethods: ['GET']
+```
+
+### Forgetting `OPTIONS`
+
+The middleware must answer preflight requests. If `OPTIONS` is not handled, the browser gets no usable CORS response.
+
+### Setting headers on the actual route only
+
+The browser evaluates the preflight response, not just the `POST` response. Adding CORS headers inside the `POST` handler does not help if the `OPTIONS` request already failed.
+
+## How Hono’s CORS middleware resolves it
+
+`hono/cors` generates the CORS response for both the preflight and the actual request.
+
+For preflight, it responds to `OPTIONS` and emits the allowlist headers the browser needs.
+
+For the actual request, it adds the matching `Access-Control-Allow-Origin` and related headers so the browser accepts the response.
+
+The middleware is useful because the browser’s checks are mechanical. The response must satisfy the algorithm exactly. Hono’s middleware centralizes that logic instead of requiring a manual `OPTIONS` handler.
+
+If you need different CORS policies for different paths, apply middleware per route prefix:
+
+```ts
+app.use(
+  '/api/public/*',
+  cors({
+    origin: '*',
+    allowMethods: ['GET', 'OPTIONS'],
+  })
+)
+
+app.use(
+  '/api/private/*',
+  cors({
+    origin: 'http://localhost:3000',
+    allowMethods: ['GET', 'POST', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Authorization'],
+    credentials: true,
+  })
+)
+```
+
+## Keeping the problem from coming back
+
+Prefer a single CORS configuration that mirrors the actual client request shape:
+
+- include every method the frontend uses
+- include every non-safelisted header the browser may send, especially `Content-Type` and `Authorization`
+- use an explicit `origin` when `credentials: true`
+- verify the preflight with `curl` whenever the browser reports a CORS block
+
+For JSON endpoints, the practical default is:
+
+```ts
+cors({
+  origin: 'http://localhost:3000',
+  allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowHeaders: ['Content-Type', 'Authorization'],
+  credentials: true,
+})
+```
+
+That is the safest fix when a browser blocks a JSON `POST` because the preflight missed `Content-Type`. It matches the request the browser actually wants to send, so the preflight passes and the handler receives the request.
