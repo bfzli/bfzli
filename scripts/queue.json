@@ -1,6 +1,7 @@
 {
     "generatedAt": "2026-12-27T23:21:46.668Z",
-    "ideas": [
+    "ideas": [],
+    "drafted": [
         {
             "cell": "nextjs-route-handler-sse-buffering::nextjs::stream-flush",
             "title": "Next.js Route Handlers Buffer Server-Sent Events Until the Stream Is Flushed",
@@ -13,24 +14,8 @@
                 "web-streams"
             ],
             "angle": "Open with the symptom that the client receives no incremental events from an SSE endpoint. Explain how `Response` buffering, runtime choice, and chunked transfer affect delivery, and why plain string returns do not stream. Show a Route Handler that returns a `ReadableStream` with the correct `Content-Type`, `Cache-Control`, and flush behavior, plus the limits of the Node and Edge runtimes.",
-            "slug": "next-js-route-handlers-buffer-server-sent-events-until-the-stream-is-flushed"
-        }
-    ],
-    "drafted": [
-        {
-            "cell": "cors-preflight-allow-headers::hono::content-type-option",
-            "title": "Hono Rejects a JSON Request When the Preflight Misses `Content-Type`",
-            "description": "Explain why a browser blocks the request before the handler runs and how to emit the right CORS headers.",
-            "tags": [
-                "hono",
-                "cors",
-                "preflight",
-                "http",
-                "browser"
-            ],
-            "angle": "Open with the browser error and the blocked POST request. Explain that the OPTIONS preflight fails because `Access-Control-Allow-Headers` does not include `Content-Type`, so the browser never sends the actual request. Show the exact Hono middleware setup and why the allowlist must match the request headers, methods, and credentials mode.",
-            "slug": "hono-rejects-a-json-request-when-the-preflight-misses-content-type",
-            "draftedAt": "2026-12-31T02:04:49.858Z"
+            "slug": "next-js-route-handlers-buffer-server-sent-events-until-the-stream-is-flushed",
+            "draftedAt": "2027-01-01T02:20:21.782Z"
         }
     ]
 }
