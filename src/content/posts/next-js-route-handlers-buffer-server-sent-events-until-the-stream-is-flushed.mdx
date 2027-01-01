@@ -1,0 +1,334 @@
+---
+title: "Next.js Route Handlers Buffer Server-Sent Events Until the Stream Is Flushed"
+description: "Fix SSE endpoints that appear stuck because Next.js buffers chunks before sending them."
+tags: ["nextjs", "sse", "streaming", "route-handlers", "web-streams"]
+date: Jan 1, 2027
+cell: "nextjs-route-handler-sse-buffering::nextjs::stream-flush"
+---
+
+`EventSource` stays open, but no incremental events arrive from the `GET /api/events` Route Handler; the client sees `EventSource` connected while the server never delivers `data:` lines until the response ends, and the usual browser console message is `EventSource's response has a status code 200` with no streamed updates.
+
+## What is happening
+
+Server-Sent Events use a long-lived HTTP response. The server must send bytes in small chunks, and the client processes each chunk as it arrives. The wire format is plain text with lines such as `data: hello\n\n`. The double newline ends one SSE event.
+
+In Next.js Route Handlers, a response can be buffered before anything is flushed to the network. If the handler returns a plain string, JSON, or a `Response` whose body is already fully materialized, Next.js can compute the payload up front and send it as one completed response. That is valid HTTP, but it is not streaming.
+
+The result is a mismatch between the SSE protocol and the response body delivery model:
+
+- SSE needs incremental chunk delivery.
+- A plain string return is a complete body.
+- A buffered `Response` may not flush each write immediately.
+- The runtime and transfer encoding determine when the client sees bytes.
+
+If the response is not emitted with chunked transfer semantics, `EventSource` receives nothing until the body closes.
+
+## Why a plain string does not stream
+
+A Route Handler can return a string-like body, for example:
+
+```ts
+export async function GET() {
+  return new Response("data: hello\n\n", {
+    headers: {
+      "Content-Type": "text/event-stream",
+    },
+  });
+}
+```
+
+That sends one SSE event, but only after the body is complete. If the handler does work first, or if it returns a concatenated string after a loop, the response is still a single payload. There is no incremental backpressure point for each message.
+
+This also happens with `return new Response(JSON.stringify(payload))` and with helper abstractions that create a full body before returning it. The `Content-Type` is not enough. SSE requires a stream body, not just an SSE-looking MIME type.
+
+The same applies to `return NextResponse.json(...)`. JSON responses are buffered by design. They are not suitable for `EventSource`.
+
+## How buffering interacts with `Response`
+
+A `Response` body can be a `ReadableStream`, a `Blob`, an `ArrayBuffer`, a string, or similar body sources. Only a stream can push chunks over time. With a non-stream body, the server has to know the entire payload first.
+
+Even with a stream body, buffering can still occur at multiple layers:
+
+- Next.js may buffer application output before writing to the socket.
+- The Node runtime may aggregate writes depending on server internals.
+- Reverse proxies can buffer upstream responses.
+- Compression can coalesce chunks and delay flushes.
+
+For SSE, each layer has to preserve streaming behavior. The most reliable pattern is a `ReadableStream` that writes encoded SSE frames and closes only when the stream should end.
+
+## The correct Route Handler shape
+
+Use a `ReadableStream`, set the SSE headers, and enqueue each event as it becomes available.
+
+```ts
+// app/api/events/route.ts
+export const runtime = "nodejs";
+
+function sseFrame(event: string, data: unknown): Uint8Array {
+  const encoder = new TextEncoder();
+  const payload = typeof data === "string" ? data : JSON.stringify(data);
+  return encoder.encode(`event: ${event}\ndata: ${payload}\n\n`);
+}
+
+export async function GET() {
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(sseFrame("ready", { ok: true }));
+
+      const interval = setInterval(() => {
+        controller.enqueue(sseFrame("tick", { ts: Date.now() }));
+      }, 1000);
+
+      const timeout = setTimeout(() => {
+        clearInterval(interval);
+        controller.enqueue(sseFrame("done", { ok: true }));
+        controller.close();
+      }, 5000);
+
+      // If the stream is cancelled by the client, stop timers.
+      const cleanup = () => {
+        clearInterval(interval);
+        clearTimeout(timeout);
+      };
+
+      // `cancel` is called when the consumer disconnects.
+      controller.error = cleanup as never;
+    },
+    cancel() {
+      // no-op here because timers are managed in `start`
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "Connection": "keep-alive",
+      "X-Accel-Buffering": "no",
+    },
+  });
+}
+```
+
+The important pieces are:
+
+- `Content-Type: text/event-stream; charset=utf-8`
+- `Cache-Control: no-cache, no-transform`
+- `Connection: keep-alive`
+- `X-Accel-Buffering: no` for Nginx and similar proxies
+
+The stream must send frames in SSE format and terminate each frame with `\n\n`.
+
+The `no-transform` directive matters because some intermediaries compress or rewrite content. Compression can delay flushes and break the timing guarantees expected by `EventSource`.
+
+## A better implementation with proper cleanup
+
+The previous example keeps the structure simple. In production, you should stop timers when the client disconnects. The `ReadableStream` `cancel` callback is the correct place for that.
+
+```ts
+// app/api/events/route.ts
+export const runtime = "nodejs";
+
+const encoder = new TextEncoder();
+
+function encodeSSE(fields: { event?: string; data: string; id?: string }) {
+  let chunk = "";
+  if (fields.event) chunk += `event: ${fields.event}\n`;
+  if (fields.id) chunk += `id: ${fields.id}\n`;
+  chunk += `data: ${fields.data}\n\n`;
+  return encoder.encode(chunk);
+}
+
+export async function GET() {
+  let intervalId: ReturnType<typeof setInterval> | undefined;
+  let closed = false;
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encodeSSE({ event: "ready", data: "connected" }));
+
+      intervalId = setInterval(() => {
+        if (closed) return;
+        controller.enqueue(
+          encodeSSE({
+            event: "tick",
+            data: JSON.stringify({ ts: Date.now() }),
+          })
+        );
+      }, 1000);
+    },
+    cancel() {
+      closed = true;
+      if (intervalId) clearInterval(intervalId);
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "Connection": "keep-alive",
+      "X-Accel-Buffering": "no",
+    },
+  });
+}
+```
+
+This version avoids leaking timers when the browser closes the tab or the request is aborted.
+
+## Why the runtime matters
+
+Next.js Route Handlers can run in the Node.js runtime or the Edge runtime. Both can stream, but the behavior and limits differ.
+
+### Node.js runtime
+
+The Node runtime is usually the safer choice for SSE when the application needs:
+
+- long-lived connections
+- access to Node APIs
+- more predictable server behavior under load
+- compatibility with hosting platforms that support chunked responses
+
+Node can support streaming through the `Response` web API, but actual flush timing depends on the server and any proxies in front of it. If the deployment target buffers responses, the client still won't see incremental events.
+
+### Edge runtime
+
+The Edge runtime also supports `ReadableStream`, but it has stricter limits:
+
+- shorter execution budgets
+- less control over low-level socket behavior
+- provider-specific streaming behavior
+- no Node APIs such as `setImmediate` or `Buffer`
+
+For short SSE sessions or simple live updates, Edge can work. For persistent event feeds, the Node runtime is usually easier to reason about.
+
+If the deployment platform does not preserve chunked transfer from Edge functions, the client may still receive buffered data. The runtime choice does not override platform buffering.
+
+## How chunked transfer affects delivery
+
+SSE relies on a response that stays open and sends chunks as they are generated. In HTTP/1.1, that usually means `Transfer-Encoding: chunked` when the content length is unknown. The server can send pieces without knowing the final size.
+
+If a framework or proxy sets a `Content-Length`, the body must be fully known in advance. That prevents incremental delivery.
+
+This is why streaming SSE and precomputed string responses are incompatible:
+
+- A string body has a known length.
+- A `ReadableStream` can omit `Content-Length`.
+- Without `Content-Length`, the server can use chunked transfer.
+- The client can process each chunk immediately if no intermediary buffers it.
+
+You do not usually set `Transfer-Encoding` yourself in a Route Handler. The server decides that. The important part is to return a streaming body and avoid anything that forces full buffering.
+
+## Client-side consumption with `EventSource`
+
+The browser client should use `EventSource`, not `fetch`, for the simplest SSE setup.
+
+```ts
+const source = new EventSource("/api/events");
+
+source.addEventListener("ready", (event) => {
+  console.log("ready", event);
+});
+
+source.addEventListener("tick", (event) => {
+  console.log("tick", JSON.parse((event as MessageEvent).data));
+});
+
+source.addEventListener("done", () => {
+  source.close();
+});
+
+source.onerror = (error) => {
+  console.error("SSE error", error);
+};
+```
+
+If the server is streaming correctly, these handlers fire as each `data:` frame arrives. If they do not, the issue is usually server buffering, a missing `\n\n`, or a proxy that delays flushes.
+
+## Common mistakes that break incremental delivery
+
+Several patterns look correct but still prevent streaming.
+
+### Returning `NextResponse.json`
+
+`NextResponse.json` always buffers the full JSON payload. It is not an SSE response.
+
+### Using `text/plain` with newline appends
+
+Plain text can stream, but `EventSource` requires `text/event-stream`. The browser will not interpret the lines as SSE frames unless the MIME type matches.
+
+### Forgetting the double newline
+
+Each SSE message must end with `\n\n`. A single newline does not terminate the event.
+
+### Omitting `Cache-Control: no-cache`
+
+Intermediaries may cache or delay delivery. SSE should not be cached.
+
+### Leaving compression enabled
+
+Some setups compress text responses by default. Compression can hold data until a larger buffer fills. For SSE, disable transformation or compression on the route or the proxy path.
+
+### Running behind a buffering proxy
+
+Nginx, CDNs, and some serverless gateways buffer upstream responses. `X-Accel-Buffering: no` helps with Nginx, but the host must still permit streaming.
+
+## Verifying that the route actually streams
+
+You can check the transport with `curl`:
+
+```bash
+curl -N -i http://localhost:3000/api/events
+```
+
+The `-N` flag disables client-side buffering in `curl`. If the route streams correctly, you should see `data:` lines appear one by one instead of all at once at the end.
+
+If everything appears at once, inspect these layers in order:
+
+1. The Route Handler returns a `ReadableStream`.
+2. The response has `Content-Type: text/event-stream`.
+3. Each event ends with `\n\n`.
+4. Compression is disabled on the path.
+5. The host or proxy does not buffer the response.
+6. The runtime supports long-lived streamed responses.
+
+## A practical template to use
+
+This is a minimal SSE route that is safe to adapt.
+
+```ts
+// app/api/sse/route.ts
+export const runtime = "nodejs";
+
+const encoder = new TextEncoder();
+
+export async function GET() {
+  let interval: ReturnType<typeof setInterval> | undefined;
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(`data: connected\n\n`));
+
+      interval = setInterval(() => {
+        controller.enqueue(
+          encoder.encode(`data: ${JSON.stringify({ ts: Date.now() })}\n\n`)
+        );
+      }, 1000);
+    },
+    cancel() {
+      if (interval) clearInterval(interval);
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "Connection": "keep-alive",
+      "X-Accel-Buffering": "no",
+    },
+  });
+}
+```
+
+If you need stable production behavior, prefer the Node runtime, use a real stream, and verify the hosting layer preserves chunked delivery. A plain string or JSON return is only appropriate when the entire body is meant to arrive as one completed response.
